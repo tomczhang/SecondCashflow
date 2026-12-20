@@ -1,0 +1,135 @@
+{
+  "meta": {
+    "title": "汤姆喵 · 37岁第二现金流实验",
+    "subtitle": "不辞职、不熬夜、不反噬健康，记录一个普通家庭攒出选择权的真实进度",
+    "author": "汤姆喵",
+    "tagline": "接受亏欠，小满即万全",
+    "privacyNote": "只公开副业增量比例与开源交付 · 不晒主业工资与存量资产",
+    "startDate": "2026-12",
+    "updatedAt": "2026-12-20",
+    "links": {
+      "github": "https://github.com/tomczhang/SecondCashflow",
+      "insureGuide": "https://tomczhang.github.io/HowToInsureBetter/"
+    }
+  },
+  "goals": {
+    "cashflowTitle": "家庭刚性月开销覆盖率",
+    "cashflowFormula": "本月新增非工资现金流 ÷ 家庭每月基本生活底盘开销（不含房租与工资）",
+    "cashflowMilestones": [
+      { "pct": 0, "label": "起步建档" },
+      { "pct": 15, "label": "物业水电" },
+      { "pct": 40, "label": "娃的日常开销" },
+      { "pct": 70, "label": "全家买菜日用" },
+      { "pct": 100, "label": "底盘自由" }
+    ],
+    "openSourceTarget": 10
+  },
+  "openSourceAssets": [
+    {
+      "id": "EP01",
+      "name": "HowToInsureBetter · 高性价比家庭保险指南",
+      "desc": "家庭保险配置优先级、成本锚点、避坑清单与 AI 审合同 Prompt",
+      "status": "live",
+      "url": "https://tomczhang.github.io/HowToInsureBetter/",
+      "launchedAt": "2026-12"
+    },
+    {
+      "id": "EP02",
+      "name": "打工人公司保险隐藏福利自查表",
+      "desc": "买商业险前先薅满企补与医保杠杆的清单模板",
+      "status": "building",
+      "url": "",
+      "launchedAt": ""
+    },
+    {
+      "id": "EP03",
+      "name": "波动率陷阱与最优仓位计算器",
+      "desc": "用数学公式算清普通人控仓留现金的交互小工具",
+      "status": "planned",
+      "url": "",
+      "launchedAt": ""
+    },
+    {
+      "id": "EP05",
+      "name": "一人创意团队 AI 工作流开源模板",
+      "desc": "在职奶爸每天 1 小时低精力跑通多平台内容分发的 Skill 套件",
+      "status": "planned",
+      "url": "",
+      "launchedAt": ""
+    }
+  ],
+  "months": [
+    {
+      "month": "2026-12",
+      "label": "2026年12月 · 起步基线",
+      "stage": "第 0 个月 · 建档发枪",
+      "coveragePct": 0,
+      "coveredDaysText": "起步建档中（0 天）",
+      "channels": [
+        { "name": "开源 / Pro 资产", "pct": 0 },
+        { "name": "AI 工具商单", "pct": 0 },
+        { "name": "平台播放激励", "pct": 0 },
+        { "name": "橱窗 / 其他", "pct": 0 }
+      ],
+      "impact": {
+        "openSourceLive": 1,
+        "monthlyPosts": 0,
+        "totalFollowers": 14000,
+        "followersNote": "含存量公众号 1.4W 粉，多平台新号冷启动中"
+      },
+      "sla": [
+        {
+          "key": "sleep",
+          "priority": "P1",
+          "name": "睡眠底线",
+          "rule": "23:30 前入睡天数（月红线 ≥ 25 天）",
+          "actual": null,
+          "target": 30,
+          "unit": "天",
+          "warnRatio": 0.85,
+          "failRatio": 0.75,
+          "pending": true,
+          "note": "起步建档月，12 月底填写真实打卡天数"
+        },
+        {
+          "key": "exercise",
+          "priority": "P1",
+          "name": "规律运动",
+          "rule": "每周 ≥ 3 次锻炼打卡（月目标 12 次）",
+          "actual": null,
+          "target": 12,
+          "unit": "次",
+          "warnRatio": 0.75,
+          "failRatio": 0.5,
+          "pending": true,
+          "note": "起步建档月，12 月底填写真实运动次数"
+        },
+        {
+          "key": "family",
+          "priority": "桶底",
+          "name": "留白陪娃",
+          "rule": "周末半天彻底断网陪女儿（月目标 4 次）",
+          "actual": null,
+          "target": 4,
+          "unit": "周末",
+          "warnRatio": 0.75,
+          "failRatio": 0.5,
+          "pending": true,
+          "note": "绝不拿周末陪娃时间换日更"
+        }
+      ],
+      "review": {
+        "summary": "先把尺子立好，再下场跑步。这个月完成个人品牌定位、EP01《家庭保险避坑》母稿与 HowToInsureBetter 开源手册，建好这个公开进度看板，不靠主观打分，用真实增量 + 客观 SLA 约束自己。",
+        "done": [
+          "上线首份开源手册 HowToInsureBetter，跑通 Oil 式免费引流资产模板",
+          "确定「先 C 后 A」冷启动策略与低精力口播流水线",
+          "上线 SecondCashflow 公开进度条，立住隐私边界与 P1 睡眠熔断规则"
+        ],
+        "next": [
+          "降维轻装录完 EP01 家庭保险真人口播并完成多平台首波齐发",
+          "连续测试 EP02/EP03/AI 职场选题，盯紧收藏率与评论区追问做变体承接"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>汤姆喵 · 37岁第二现金流实验进度条</title>
+  <meta name="description" content="不辞职、不熬夜、不反噬健康，记录一个37岁程序员奶爸靠 AI + 稳健现金流攒出人生选择权的真实月度进度。" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" id="stage-badge">Build in Public</div>
+        <h1 id="site-title">汤姆喵 · 37岁第二现金流实验</h1>
+        <p class="subtitle" id="site-subtitle"></p>
+      </div>
+      <div class="toolbar no-capture">
+        <select id="month-select" class="ctrl-select" aria-label="选择复盘月份"></select>
+        <button id="btn-capture" class="ctrl-btn" type="button" title="收拢为适合视频截图的干净视图">视频截图模式</button>
+        <button id="btn-theme" class="ctrl-btn" type="button" title="切换浅色/深色主题">切换主题</button>
+      </div>
+    </header>
+
+    <div class="privacy-strip">
+      <span class="privacy-dot"></span>
+      <span id="privacy-note"></span>
+      <span class="updated-at" id="updated-at"></span>
+    </div>
+
+    <div id="circuit-banner" class="circuit-banner hidden" role="alert">
+      <strong>⚠️ 触发底盘 SLA 熔断：</strong>
+      <span id="circuit-banner-text"></span>
+    </div>
+
+    <main class="dashboard">
+      <!-- 1. 主进度条：家庭刚性月开销覆盖率 -->
+      <section class="card card-hero">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">PRIMARY GOAL · 第二现金流</span>
+            <h2 id="cashflow-title">家庭刚性月开销覆盖率</h2>
+          </div>
+          <div class="hero-metric">
+            <div class="hero-pct" id="cashflow-pct">0%</div>
+            <div class="hero-sub" id="cashflow-days"></div>
+          </div>
+        </div>
+
+        <div class="progress-track progress-track-lg" aria-label="家庭刚性月开销覆盖率进度">
+          <div class="progress-fill progress-fill-primary" id="cashflow-fill" style="width: 0%"></div>
+          <div class="progress-ticks" id="cashflow-ticks"></div>
+        </div>
+
+        <div class="milestones" id="cashflow-milestones"></div>
+
+        <div class="formula-row">
+          <span class="formula-label">口径说明</span>
+          <span id="cashflow-formula"></span>
+        </div>
+
+        <div class="channel-mix" id="channel-mix"></div>
+      </section>
+
+      <!-- 2. 价值进度条：免费开源排雷资产 -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">OPEN SOURCE · 免费价值交付</span>
+            <h2>免费开源排雷手册 / 工具</h2>
+          </div>
+          <div class="inline-metric">
+            <strong id="oss-count">0 / 10</strong>
+            <span id="oss-pct">0%</span>
+          </div>
+        </div>
+
+        <div class="progress-track" aria-label="免费开源资产进度">
+          <div class="progress-fill progress-fill-accent" id="oss-fill" style="width: 0%"></div>
+        </div>
+
+        <div class="kpi-strip" id="impact-kpis"></div>
+        <div class="asset-list" id="asset-list"></div>
+      </section>
+
+      <!-- 3. 幸福感木桶：客观 SLA 熔断红绿灯 -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">HEALTH CHECK · 幸福感木桶护栏</span>
+            <h2>客观 SLA 熔断红绿灯</h2>
+          </div>
+          <div class="card-note">P1 健康 &gt; P2 成就 &gt; P3 金钱 · 任一红灯强制减产</div>
+        </div>
+        <div class="sla-grid" id="sla-grid"></div>
+      </section>
+
+      <!-- 4. 月度趋势 + 本月复盘 -->
+      <section class="two-col">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">TREND · 历史曲线</span>
+              <h2>月度覆盖率推进趋势</h2>
+            </div>
+          </div>
+          <div class="chart-wrap" id="trend-chart"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <span class="eyebrow">MONTHLY LOG · 本月复盘</span>
+              <h2 id="review-title">复盘记录</h2>
+            </div>
+          </div>
+          <p class="review-summary" id="review-summary"></p>
+          <div class="review-lists">
+            <div>
+              <h3>本月实打实做完</h3>
+              <ul id="review-done"></ul>
+            </div>
+            <div>
+              <h3>下个月聚焦</h3>
+              <ul id="review-next"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer no-capture">
+      <div class="footer-left">
+        <span id="footer-tagline"></span>
+      </div>
+      <div class="footer-links" id="footer-links"></div>
+    </footer>
+
+    <button id="btn-exit-capture" class="exit-capture-btn hidden" type="button">退出视频截图模式</button>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
