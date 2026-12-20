@@ -1,10 +1,10 @@
 {
   "meta": {
-    "title": "汤姆喵 · 37岁第二现金流实验",
+    "title": "汤姆喵 · 副业现金流进度仪表盘",
     "subtitle": "不辞职、不熬夜、不反噬健康，记录一个普通家庭攒出选择权的真实进度",
     "author": "汤姆喵",
     "tagline": "接受亏欠，小满即万全",
-    "privacyNote": "只公开副业增量比例与开源交付 · 不晒主业工资与存量资产",
+    "privacyNote": "仅公开副业收入和项目进展，主业工资和存量资产不公开。",
     "startDate": "2026-12",
     "updatedAt": "2026-12-20",
     "links": {
@@ -13,16 +13,69 @@
     }
   },
   "goals": {
-    "cashflowTitle": "家庭刚性月开销覆盖率",
-    "cashflowFormula": "本月新增非工资现金流 ÷ 家庭每月基本生活底盘开销（不含房租与工资）",
-    "cashflowMilestones": [
-      { "pct": 0, "label": "起步建档" },
-      { "pct": 15, "label": "物业水电" },
-      { "pct": 40, "label": "娃的日常开销" },
-      { "pct": 70, "label": "全家买菜日用" },
-      { "pct": 100, "label": "底盘自由" }
-    ],
-    "openSourceTarget": 10
+    "currency": "¥",
+    "city": "杭州",
+    "monthlyBaseTarget": 10000,
+    "cashflowTitle": "家庭刚性月开销覆盖进度",
+    "cashflowFormula": "开销覆盖率 = 本月非工资现金流 ÷ 家庭每月刚性开销（不含房贷和房租）",
+    "expenseItems": [
+      {
+        "id": "utilities",
+        "name": "水电物业宽带话费",
+        "shortLabel": "水电物业",
+        "amount": 700,
+        "desc": "小区物业、水电燃气（冬夏摊平）及全家宽带手机话费"
+      },
+      {
+        "id": "groceries",
+        "name": "全家买菜",
+        "shortLabel": "全家买菜",
+        "amount": 2400,
+        "desc": "一家三口每日生鲜蔬果肉蛋奶，先稳住一日三餐"
+      },
+      {
+        "id": "daily",
+        "name": "商超日用",
+        "shortLabel": "商超日用",
+        "amount": 800,
+        "desc": "米面粮油、纸巾洗护及居家日常消耗品补货"
+      },
+      {
+        "id": "commute",
+        "name": "养车通勤",
+        "shortLabel": "养车通勤",
+        "amount": 1000,
+        "desc": "停车费、充电/油费、车险保养月摊及地铁打车"
+      },
+      {
+        "id": "child",
+        "name": "娃的生活费学费",
+        "shortLabel": "娃的开销",
+        "amount": 600,
+        "desc": "公立学校伙食与学杂费用很低，叠加日常文具绘本与零星开支"
+      },
+      {
+        "id": "medical",
+        "name": "日常医疗",
+        "shortLabel": "日常医疗",
+        "amount": 500,
+        "desc": "家庭常备药、感冒发烧门诊自费与基础体检补充"
+      },
+      {
+        "id": "social_security",
+        "name": "社保",
+        "shortLabel": "社保",
+        "amount": 1400,
+        "desc": "按杭州灵活就业个人社保口径预留，攒出不依赖班味的底层底气"
+      },
+      {
+        "id": "insurance",
+        "name": "商业保险",
+        "shortLabel": "商业保险",
+        "amount": 2600,
+        "desc": "全家重疾/医疗/意外/定寿等保障年缴约 3.1W 按月摊销（EP01 方案）"
+      }
+    ]
   },
   "openSourceAssets": [
     {
@@ -31,6 +84,7 @@
       "desc": "家庭保险配置优先级、成本锚点、避坑清单与 AI 审合同 Prompt",
       "status": "live",
       "url": "https://tomczhang.github.io/HowToInsureBetter/",
+      "repository": "https://github.com/tomczhang/HowToInsureBetter",
       "launchedAt": "2026-12"
     },
     {
@@ -63,59 +117,46 @@
       "month": "2026-12",
       "label": "2026年12月 · 起步基线",
       "stage": "第 0 个月 · 建档发枪",
-      "coveragePct": 0,
-      "coveredDaysText": "起步建档中（0 天）",
+      "cashflowAmount": 0,
       "channels": [
-        { "name": "开源 / Pro 资产", "pct": 0 },
-        { "name": "AI 工具商单", "pct": 0 },
-        { "name": "平台播放激励", "pct": 0 },
-        { "name": "橱窗 / 其他", "pct": 0 }
+        { "name": "平台激励", "amount": 0 },
+        { "name": "AI工具商单", "amount": 0 },
+        { "name": "会员收费", "amount": 0 },
+        { "name": "其他杂项", "amount": 0 }
       ],
       "impact": {
-        "openSourceLive": 1,
-        "monthlyPosts": 0,
+        "posts": [],
+        "totalStars": 0,
         "totalFollowers": 14000,
-        "followersNote": "含存量公众号 1.4W 粉，多平台新号冷启动中"
+        "followersNote": "含公众号已有的 1.4 万粉丝"
       },
       "sla": [
         {
           "key": "sleep",
-          "priority": "P1",
-          "name": "睡眠底线",
-          "rule": "23:30 前入睡天数（月红线 ≥ 25 天）",
+          "name": "睡眠超过 7 小时",
           "actual": null,
-          "target": 30,
+          "target": 25,
           "unit": "天",
           "warnRatio": 0.85,
-          "failRatio": 0.75,
-          "pending": true,
-          "note": "起步建档月，12 月底填写真实打卡天数"
+          "failRatio": 0.75
         },
         {
           "key": "exercise",
-          "priority": "P1",
-          "name": "规律运动",
-          "rule": "每周 ≥ 3 次锻炼打卡（月目标 12 次）",
+          "name": "消耗超过 600 千卡",
           "actual": null,
-          "target": 12,
-          "unit": "次",
+          "target": 25,
+          "unit": "天",
           "warnRatio": 0.75,
-          "failRatio": 0.5,
-          "pending": true,
-          "note": "起步建档月，12 月底填写真实运动次数"
+          "failRatio": 0.5
         },
         {
           "key": "family",
-          "priority": "桶底",
-          "name": "留白陪娃",
-          "rule": "周末半天彻底断网陪女儿（月目标 4 次）",
+          "name": "周末陪娃",
           "actual": null,
           "target": 4,
-          "unit": "周末",
+          "unit": "天",
           "warnRatio": 0.75,
-          "failRatio": 0.5,
-          "pending": true,
-          "note": "绝不拿周末陪娃时间换日更"
+          "failRatio": 0.5
         }
       ],
       "review": {
