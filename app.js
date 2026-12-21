@@ -95,6 +95,11 @@
     footerLinks.innerHTML += `<a href="${meta.links.github}" target="_blank" rel="noopener">GitHub 开源模板 ↗</a>`;
   }
 
+  const admin = document.createElement('a');
+  admin.href = './admin/';
+  admin.textContent = '记录管理';
+  footerLinks.append(admin);
+
   const picker = $('month-picker');
   const trigger = $('month-select');
   const menu = $('month-menu');

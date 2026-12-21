@@ -1,0 +1,89 @@
+import { channels, repositoryPath, validate, weekend, shanghaiDay } from '../admin/model.js';
+import template from '../data/progress.json' with { type: 'json' };
+
+export async function starCount(path) {
+  const response = await fetch('https://api.github.com/repos/' + path, {
+    headers: { 'User-Agent': 'SecondCashflow' }, signal: AbortSignal.timeout(15000)
+  });
+  if (!response.ok) throw new Error('无法读取 GitHub 仓库，请检查公开仓库地址');
+  const repo = await response.json();
+  if (repo.private !== false || !Number.isSafeInteger(repo.stargazers_count)) throw new Error('Star 数无效');
+  return repo.stargazers_count;
+}
+
+const sum = values => [...values].reduce((total, n) => total + n, 0);
+
+// Only the fields explicitly copied here may enter the public dashboard.
+export async function progress(rows, { today = shanghaiDay(), previous = template, stars = starCount } = {}) {
+  const { meta, goals } = template;
+  const current = today.slice(0, 7);
+  if (current < meta.startDate) throw new Error('起始月份晚于当前月份');
+  const months = [];
+  const openSourceAssets = [];
+  const repos = new Set();
+  const followers = new Map();
+  const history = new Map(previous.months.map(m => [m.month, m.impact.totalStars]));
+  const byMonth = new Map();
+  for (const row of rows) {
+    validate(row);
+    if (row.date > today || (['posts', 'tools'].includes(row.type) && row.visible !== true)) continue;
+    const key = row.date.slice(0, 7);
+    if (key < meta.startDate && ['income', 'health'].includes(row.type)) throw new Error('日期早于记账起始月份');
+    const month = key < meta.startDate ? meta.startDate : key;
+    if (!byMonth.has(month)) byMonth.set(month, []);
+    byMonth.get(month).push(row);
+  }
+
+  for (let date = new Date(meta.startDate + '-01'); date.toISOString().slice(0, 7) <= current; date.setUTCMonth(date.getUTCMonth() + 1)) {
+    const month = date.toISOString().slice(0, 7);
+    const posts = [];
+    const cents = new Map(channels.map(name => [name, 0]));
+    const days = { sleep: new Map(), exercise: new Map(), family: new Map() };
+    function record(metric, day, passed) {
+      const values = days[metric];
+      values.set(day, Boolean(values.get(day) || passed));
+    }
+    const entries = byMonth.get(month) || [];
+    for (const row of entries.sort((a, b) => a.date.localeCompare(b.date))) {
+      const { type, date: day } = row;
+      switch (type) {
+        case 'income':
+          cents.set(row.channel, cents.get(row.channel) + Math.round(row.amount * 100));
+          break;
+        case 'posts':
+          posts.push({ name: row.name, publishedAt: day, url: row.url, desc: row.desc || '' });
+          break;
+        case 'tools':
+          repos.add(repositoryPath(row.repository));
+          openSourceAssets.push({ name: row.name, desc: row.desc || '', status: 'live',
+            launchedAt: row.monthOnly ? day.slice(0, 7) : day,
+            url: row.url || row.repository, repository: row.repository });
+          break;
+        case 'followers':
+          followers.set(row.platform.trim(), row.count);
+          break;
+        case 'health':
+          if (row.hours != null) record('sleep', day, row.hours > 7);
+          if (row.kcal != null) record('exercise', day, row.kcal > 600);
+          if (row.family != null && weekend(day)) record('family', day, row.family);
+          break;
+      }
+    }
+    const totalStars = month === current
+      ? sum(await Promise.all([...repos].map(stars)))
+      : history.get(month) ?? null;
+    const sla = template.months[0].sla.map(item => {
+      const values = days[item.key];
+      return { ...item, actual: values.size ? [...values.values()].filter(Boolean).length : null };
+    });
+    months.push({
+      month, cashflowAmount: sum(cents.values()) / 100,
+      channels: [...cents].map(([name, amount]) => ({ name, amount: amount / 100 })),
+      impact: { posts, totalStars, totalFollowers: followers.size ? sum(followers.values()) : null },
+      sla
+    });
+  }
+  const links = { ...meta.links };
+  if (!openSourceAssets.some(t => t.url === links.insureGuide)) delete links.insureGuide;
+  return { meta: { ...meta, links, updatedAt: today }, goals, openSourceAssets, months };
+}

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>汤姆喵 · 记录管理</title>
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./admin.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <span class="brand-icon"><svg aria-hidden="true"><use href="../icons.svg#cat-fill"/></svg></span>
+      <strong>汤姆喵</strong>
+      <a href="../">返回仪表盘 ↗</a>
+      <button id="logout" type="button" hidden>退出</button>
+    </header>
+    <main>
+      <section id="login" class="panel">
+        <span class="mark"><svg aria-hidden="true"><use href="../icons.svg#shield-check"/></svg></span>
+        <h1>登录记录后台</h1>
+        <p>仅限汤姆喵本人。登录后可以管理副业收入、创作进度和健康打卡。</p>
+        <form id="auth" autocomplete="off">
+          <label>GitHub 细粒度访问令牌
+            <input id="token" type="password" required autocomplete="off" placeholder="github_pat_…" spellcheck="false">
+          </label>
+          <button class="primary">登录</button>
+        </form>
+        <p role="alert" id="auth-error"></p>
+        <details open>
+          <summary>第一次使用</summary>
+          <ol>
+            <li><a target="_blank" rel="noopener noreferrer" href="https://github.com/settings/personal-access-tokens/new?name=SecondCashflow%20Admin&amp;contents=write&amp;expires_in=30">在 GitHub 创建专用令牌 ↗</a></li>
+            <li>选择 <b>Only select repositories</b>，只勾选私有仓库 <b>SecondCashflow-data</b>。</li>
+            <li>将 <b>Contents</b> 设为 <b>Read and write</b>，生成后粘贴至上方。请勿使用全仓库令牌。</li>
+          </ol>
+        </details>
+        <small>令牌直接发往 GitHub API。刷新页面或退出后需重新登录。</small>
+      </section>
+      <section id="workspace" hidden>
+        <div class="intro"><div><h1>记录管理</h1><p id="today"></p></div><span class="tag">私有账本</span></div>
+        <nav aria-label="记录类型" id="categories"></nav>
+        <div class="columns">
+          <section class="panel">
+            <h2 id="editor-title"></h2>
+            <form id="editor" autocomplete="off">
+              <div id="fields"></div>
+              <p id="hint"></p>
+              <div class="actions">
+                <button id="save" class="primary">保存记录</button>
+                <button type="button" id="cancel" hidden>取消编辑</button>
+              </div>
+            </form>
+            <p id="status" role="status"></p>
+          </section>
+          <section class="panel records">
+            <div class="heading"><h2>历史记录</h2><label><span class="visually-hidden">筛选月份</span><select id="filter"></select></label></div>
+            <p id="summary"></p>
+            <ul id="list"></ul>
+          </section>
+        </div>
+        <small>官网计划每 30 分钟同步一次，实际发布时间取决于 GitHub Actions。私人备注和每日打卡明细不会发布。</small>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="./admin.js"></script>
+</body>
+</html>

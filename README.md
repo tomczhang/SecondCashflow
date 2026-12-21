@@ -26,24 +26,32 @@
 
 ---
 
-## 每月 5 分钟怎么更新？
+## 通过官网更新
 
-本项目为**零构建纯静态页面**（无框架依赖，直接跑在 GitHub Pages 上），每月底只需要改一个文件：
+打开[记录管理](https://tomczhang.github.io/SecondCashflow/admin/)，或从仪表盘页脚进入。在 [GitHub 创建细粒度令牌](https://github.com/settings/personal-access-tokens/new?name=SecondCashflow%20Admin&contents=write&expires_in=30)，选择 **Only select repositories**，仅授权私有仓库 `SecondCashflow-data`，将 **Contents** 设为 **Read and write**。保留默认的 Metadata 读取权限即可。请在密码管理器里保管令牌，勿发到聊天、写入代码或存到共用电脑。只在上述官网后台输入令牌。
 
-1. 打开 [`data/progress.json`](./data/progress.json)；
-2. 更新 `meta.updatedAt`，在 `months` 数组末尾新增一条当月对象（填写本月 `cashflowAmount` 金额、各渠道 `amount`，覆盖率 %、天数与 8 项账单点亮状态会自动计算）；
-3. 如需按自己家的真实开销调整，直接改 `goals.expenseItems` 里的各项金额，月目标与各项账单的累计金额会自动重算；
-4. 在当月的 `impact.posts` 里只填写当月新发布的内容，每期一条，累计期数由各月列表自动汇总，填写 `name`、`url`，可选填 `desc` 和发布日期 `publishedAt`（YYYY-MM-DD）。缺少日期时使用所属月份，日期相同的记录按添加顺序倒排。同一期跨平台发布只记一次。填写 `impact.totalFollowers` 和 `impact.totalStars` 的当月快照。Star 数按已上线工具的 GitHub 仓库合计，未核实时填 `null`。
-5. 在 `openSourceAssets` 中更新工具信息。已上线项目填写 `status` 为 `live`、上线时间 `launchedAt`（YYYY-MM 或 YYYY-MM-DD）、访问链接 `url` 和仓库链接 `repository`。两项列表的数量自动计算。
-6. 将当月 `sla` 各项的 `actual` 填为符合条件的天数。未记录填 `null`，确认没有符合条件的日期填 `0`。
-7. `git commit && git push`，约 30 秒后线上页面自动刷新；
-8. 点击页面右上角 **「视频截图模式」**，一键切换干净的 16:9 看板视图，直接截屏放进月度复盘视频。
+后台验证 GitHub 账号和私有仓库状态，直接调用 GitHub API。访问令牌只在页面内存中使用，刷新或退出后需要重新登录。使用文件版本号防止多个设备同时编辑时互相覆盖。遇到冲突请重新登录，核对后再保存。
+
+| 分类 | 录入方式 | 官网展示 |
+| --- | --- | --- |
+| 副业收入 | 每笔填写日期、渠道和到账金额，可记私人备注 | 当月收入、渠道合计和覆盖率 |
+| 发布内容 | 每期一条，填标题和 HTTPS 链接，确认后勾选公开 | 累计期数、标题、日期、简介和链接 |
+| 开源工具 | 填名称和 GitHub 仓库，选填访问链接和简介，确认后勾选公开 | 工具列表和去重后的公开仓库 Star 总数 |
+| 粉丝记录 | 按平台新增当天的粉丝总数 | 各平台截至所选月的最近记录之和，跨月沿用 |
+| 健康打卡 | 每天一次，填睡眠小时、活动千卡和周末陪娃，没记录的项留空 | 每月各项达标天数 |
+
+### 保存与发布
+
+- 保存后，明细立即写入独立私有仓库的 `records.json`。删除会移除当前记录，私有 Git 历史仍会保留旧版本。每月收入、各渠道金额和打卡达标天数公开，可能通过两次汇总的差额推断变化。公开链接请勿携带敏感参数。
+- GitHub Actions 在每小时的第 17 分和第 47 分安排同步，也可在[工作流页面](https://github.com/tomczhang/SecondCashflow/actions/workflows/pages.yml)手动运行 **Run workflow**。实际发布可能延迟。若仓库长期无活动，GitHub 可能暂停定时任务，届时可在 Actions 中重新启用。
+- 工作流使用只读部署密钥读取账本，只将静态资源和生成的汇总 JSON 上传到 Pages。按北京时间切月，历史月份的 Star 数取上次发布的快照。读取、校验或构建失败时沿用上次发布的页面。
+- 本仓库的 [data/progress.json](./data/progress.json) 保存本地预览样例、家庭预算和健康目标。线上汇总不写入公开 Git 历史。使用 Node.js 24.2+ 运行 `node --test` 可离线检查汇总、数据过滤和版本冲突。
 
 ---
 
 ## 想复刻一套给自己的家庭 / 副业用？
 
-欢迎直接 Fork 本仓库：
+以下步骤适用于静态预览。私有账本和管理后台仅绑定原仓库所有者，Fork 不会继承密钥或同步任务。
 
 1. 点击右上角 **Fork** 到自己的 GitHub 账号；
 2. 修改 `data/progress.json` 里的标题、里程碑和 SLA 红线；
