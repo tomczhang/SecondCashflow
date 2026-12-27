@@ -850,15 +850,23 @@
     let paidCount = 0;
     let foundCurrent = false;
     const list = $('expense-list');
-    const stack = $('expense-stack');
+    const progressBar = $('expense-stack');
     const summaryText = $('expense-summary-text');
     list.replaceChildren();
-    stack?.replaceChildren();
+    progressBar?.replaceChildren();
 
-    expenseItems.forEach((item) => {
+    const boundaries = [];
+
+    expenseItems.forEach((item, idx) => {
       const cost = item.amount;
       const covered = Math.min(cost, Math.max(0, amount - cumulative));
       cumulative += cost;
+      if (idx < expenseItems.length - 1 && monthlyBase > 0) {
+        const posPct = (cumulative / monthlyBase) * 100;
+        if (posPct > 0 && posPct < 100) {
+          boundaries.push({ cumulative, posPct });
+        }
+      }
       const done = cost > 0 && covered >= cost;
       const current = !done && !foundCurrent;
       if (done) paidCount++;
@@ -868,22 +876,6 @@
       const ratioPct = cost > 0
         ? (done ? 100 : Math.min(99, Math.floor((covered / cost) * 100)))
         : 0;
-
-      // Top summary segmented bar segment (proportional to bill amount)
-      if (stack && cost > 0) {
-        const seg = el('div', {
-          className: 'expense-seg',
-          style: { flex: `${cost} 1 0` },
-          title: `${item.name}：已覆盖 ${fmtMoney(covered)} / ${fmtMoney(cost)}（${ratioPct}%）`
-        });
-        if (ratioPct > 0) {
-          seg.append(el('i', {
-            className: 'expense-seg-fill',
-            style: { width: `${ratioPct}%` }
-          }));
-        }
-        stack.append(seg);
-      }
 
       const remaining = Math.max(0, cost - covered);
       const badgeText = done
@@ -938,15 +930,36 @@
       list.append(li);
     });
 
-    const cappedCovered = Math.min(amount, monthlyBase);
+    const cappedCovered = Math.min(Math.max(0, amount), monthlyBase);
+    const fillPct = monthlyBase > 0 ? clamp((cappedCovered / monthlyBase) * 100, 0, 100) : 0;
+
+    if (progressBar) {
+      if (fillPct > 0) {
+        progressBar.append(el('i', {
+          className: 'expense-progress-fill',
+          style: { width: `${fillPct}%` }
+        }));
+      }
+      boundaries.forEach(({ cumulative: markAmt, posPct }) => {
+        const isFilled = cappedCovered >= markAmt;
+        progressBar.append(el('span', {
+          className: `expense-tick${isFilled ? ' is-filled' : ''}`,
+          style: { left: `${posPct}%` },
+          'aria-hidden': 'true'
+        }));
+      });
+      progressBar.setAttribute('role', 'progressbar');
+      progressBar.setAttribute('aria-valuemin', '0');
+      progressBar.setAttribute('aria-valuemax', String(Math.round(monthlyBase)));
+      progressBar.setAttribute('aria-valuenow', String(Math.round(cappedCovered)));
+      progressBar.setAttribute(
+        'aria-label',
+        `已覆盖 ${fmtMoney(cappedCovered)}，共 ${fmtMoney(monthlyBase)}，已点亮 ${paidCount}/${expenseItems.length} 项`
+      );
+    }
+
     if (summaryText) {
       summaryText.textContent = `已覆盖 ${fmtMoney(cappedCovered)} / ${fmtMoney(monthlyBase)}`;
-    }
-    if (stack) {
-      stack.setAttribute(
-        'aria-label',
-        `家庭刚性账单总进度：已覆盖 ${fmtMoney(cappedCovered)}，目标 ${fmtMoney(monthlyBase)}，已点亮 ${paidCount} / ${expenseItems.length} 项`
-      );
     }
     $('expense-head-status').textContent = `已点亮 ${paidCount} / ${expenseItems.length} 项`;
     return { paidCount };

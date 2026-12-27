@@ -558,9 +558,13 @@ test('P1-4 异常 JSON 结构归一化：缺字段、空 months、负数/超 100
   assert.equal(currBars.length, 1);
   assert.equal(currBars[0].getAttribute('aria-valuenow'), '99');
   assert.equal(malformed.byId.get('expense-summary-text').textContent, '已覆盖 ¥699 / ¥700');
-  const segFills = malformed.byId.get('expense-stack').findAll(n => n.classList.contains('expense-seg-fill'));
-  assert.equal(segFills.length, 1);
-  assert.equal(segFills[0].style.width, '99%');
+  const bar = malformed.byId.get('expense-stack');
+  assert.equal(bar.getAttribute('role'), 'progressbar');
+  assert.equal(bar.getAttribute('aria-valuenow'), '699');
+  assert.equal(bar.getAttribute('aria-valuemax'), '700');
+  const fills = bar.findAll(n => n.classList.contains('expense-progress-fill'));
+  assert.equal(fills.length, 1);
+  assert.ok(parseFloat(fills[0].style.width) > 99 && parseFloat(fills[0].style.width) < 100);
 
   // 负渠道钳制为 ¥0，超 100% 渠道钳制为 100%
   const channelText = malformed.byId.get('channel-mix').textContent;
@@ -587,4 +591,53 @@ test('P2-10 禁用 localStorage 时不中断初始化，跟随系统主题并在
   assert.equal(mounted.documentElement.dataset.theme, 'dark');
   mounted.byId.get('btn-theme').click();
   assert.equal(mounted.documentElement.dataset.theme, 'light');
+});
+
+test('账单阶梯连续进度条：填充比例、动态分界刻度位置与超 100% 封顶', async () => {
+  const customExpenses = [
+    { id: 'a', name: '账单A', amount: 1000, desc: '' },
+    { id: 'b', name: '账单B', amount: 3000, desc: '' },
+    { id: 'c', name: '账单C', amount: 6000, desc: '' }
+  ];
+
+  // 45% 进度：10% 刻度已填充（is-filled），40% 刻度已填充（is-filled）
+  const partial = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: customExpenses },
+    months: [{ month: '2026-12', cashflowAmount: 4500, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const bar = partial.byId.get('expense-stack');
+  const fill = bar.findAll(n => n.classList.contains('expense-progress-fill'))[0];
+  assert.equal(fill.style.width, '45%');
+  assert.equal(bar.getAttribute('aria-valuenow'), '4500');
+  assert.equal(bar.getAttribute('aria-valuemax'), '10000');
+  assert.match(bar.getAttribute('aria-label'), /已覆盖 ¥4,500，共 ¥10,000，已点亮 2\/3 项/);
+
+  const ticks = bar.findAll(n => n.classList.contains('expense-tick'));
+  assert.equal(ticks.length, 2);
+  assert.equal(ticks[0].style.left, '10%');
+  assert.equal(ticks[0].classList.contains('is-filled'), true);
+  assert.equal(ticks[1].style.left, '40%');
+  assert.equal(ticks[1].classList.contains('is-filled'), true);
+
+  // 20% 进度：仅 10% 刻度为 is-filled，40% 刻度未填充
+  const low = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: customExpenses },
+    months: [{ month: '2026-12', cashflowAmount: 2000, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const lowTicks = low.byId.get('expense-stack').findAll(n => n.classList.contains('expense-tick'));
+  assert.equal(lowTicks[0].classList.contains('is-filled'), true);
+  assert.equal(lowTicks[1].classList.contains('is-filled'), false);
+
+  // 超过 100%（¥15,000）时进度条封顶 100%，aria-valuenow 封顶 10000
+  const over = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: customExpenses },
+    months: [{ month: '2026-12', cashflowAmount: 15000, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const overBar = over.byId.get('expense-stack');
+  const overFill = overBar.findAll(n => n.classList.contains('expense-progress-fill'))[0];
+  assert.equal(overFill.style.width, '100%');
+  assert.equal(overBar.getAttribute('aria-valuenow'), '10000');
 });

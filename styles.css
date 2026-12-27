@@ -871,30 +871,37 @@ svg { display: block; }
   margin-bottom: 14px;
 }
 
-.expense-stack {
-  display: flex;
-  gap: 3px;
-  height: 16px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: transparent;
-}
-
-.expense-seg {
+.expense-progress {
   position: relative;
-  min-width: 6px;
-  height: 100%;
-  border-radius: 4px;
+  height: 14px;
+  border-radius: 999px;
   background: var(--surface-3);
   overflow: hidden;
 }
 
-.expense-seg-fill {
+.expense-progress-fill {
   display: block;
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, #ff9345, #ff622e);
   transition: width .45s var(--ease);
+}
+
+.expense-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: var(--line-2);
+  pointer-events: none;
+}
+
+.expense-tick.is-filled {
+  background: rgba(255, 255, 255, .56);
+}
+:root[data-theme="dark"] .expense-tick.is-filled {
+  background: rgba(255, 255, 255, .45);
 }
 
 .expense-summary-text {
@@ -1347,6 +1354,7 @@ body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
 
   .channel-mix { grid-template-columns: minmax(0, 1fr); }
   .expense-detail { padding-left: 14px; }
+  .expense-tick { width: 1px; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
