@@ -4,7 +4,7 @@ import { login } from './github.js';
 const $ = id => document.getElementById(id);
 const hints = {
   income: '只公开每月合计和渠道金额。备注仅自己可见。',
-  health: '睡眠超过 7 小时、消耗超过 600 千卡才计入达标。未记录的项目请留空。',
+  health: '睡眠超过 7 小时、消耗超过 600 千卡才计入达标，体重仅作月度趋势汇总。未记录的项目请留空。',
   posts: '同一期跨平台只记一次。勾选公开后，标题、简介、日期和链接会显示在官网。',
   tools: '公开后展示名称、日期、简介和链接，自动汇总公开仓库的 Star 数。',
   followers: '填写该平台当天的粉丝总数。官网汇总各平台最近的记录，跨月沿用。'
@@ -62,6 +62,7 @@ function form(row) {
   } else if (type === 'health') {
     field('hours', '睡眠时长（小时）', { type: 'number', min: 0, max: 24, step: .01, placeholder: '例如 7.5' });
     field('kcal', '活动消耗（千卡）', { type: 'number', min: 0, max: 50000 });
+    field('weight', '体重（kg）', { type: 'number', min: 20, max: 300, step: .1, placeholder: '例如 72.5' });
     const family = field('family', '周末陪娃', { choices: ['', '是', '否'] });
     function toggle() {
       family.disabled = !weekend(date.value);
@@ -96,6 +97,7 @@ function describe(row) {
   if (row.type === 'followers') return [row.platform + ' · ' + row.count.toLocaleString('zh-CN') + ' 人'];
   if (row.type === 'health') return [[
     row.hours != null && row.hours + ' 小时', row.kcal != null && row.kcal + ' 千卡',
+    row.weight != null && row.weight.toFixed(1) + ' kg',
     row.family != null && (row.family ? '已陪娃' : '未陪娃')
   ].filter(Boolean).join(' · ')];
   return [row.name, row.visible ? '已设为公开' : '草稿'];

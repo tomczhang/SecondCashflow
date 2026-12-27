@@ -22,6 +22,7 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
   const openSourceAssets = [];
   const repos = new Set();
   const followers = new Map();
+  let prevWeightTenths = null;
   const history = new Map(previous.months.map(m => [m.month, m.impact.totalStars]));
   const byMonth = new Map();
   for (const row of rows) {
@@ -39,6 +40,7 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
     const posts = [];
     const cents = new Map(channels.map(name => [name, 0]));
     const days = { sleep: new Map(), exercise: new Map(), family: new Map() };
+    const weights = new Map();
     function record(metric, day, passed) {
       const values = days[metric];
       values.set(day, Boolean(values.get(day) || passed));
@@ -65,6 +67,7 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
         case 'health':
           if (row.hours != null) record('sleep', day, row.hours > 7);
           if (row.kcal != null) record('exercise', day, row.kcal > 600);
+          if (row.weight != null) weights.set(day, Math.round(row.weight * 10));
           if (row.family != null && weekend(day)) record('family', day, row.family);
           break;
       }
@@ -76,11 +79,30 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
       const values = days[item.key];
       return { ...item, actual: values.size ? [...values.values()].filter(Boolean).length : null };
     });
+    let weight = { latest: null, average: null, change: null, changeFrom: null, days: 0 };
+    if (weights.size) {
+      const values = [...weights.values()];
+      const firstTenths = values[0];
+      const latestTenths = values[values.length - 1];
+      const average = Math.round(sum(values) / values.length) / 10;
+      let change = null;
+      let changeFrom = null;
+      if (prevWeightTenths != null) {
+        change = (latestTenths - prevWeightTenths) / 10;
+        changeFrom = 'prevMonth';
+      } else if (values.length >= 2) {
+        change = (latestTenths - firstTenths) / 10;
+        changeFrom = 'monthStart';
+      }
+      weight = { latest: latestTenths / 10, average, change, changeFrom, days: values.length };
+      prevWeightTenths = latestTenths;
+    }
     months.push({
       month, cashflowAmount: sum(cents.values()) / 100,
       channels: [...cents].map(([name, amount]) => ({ name, amount: amount / 100 })),
       impact: { posts, totalStars, totalFollowers: followers.size ? sum(followers.values()) : null },
-      sla
+      sla,
+      weight
     });
   }
   const links = { ...meta.links };
