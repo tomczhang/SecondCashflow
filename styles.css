@@ -180,6 +180,7 @@ svg { display: block; }
   gap: 11px;
   text-decoration: none;
   min-width: 0;
+  max-width: 100%;
   justify-self: start;
 }
 
@@ -200,6 +201,7 @@ svg { display: block; }
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow: hidden;
   line-height: 1.2;
 }
 .brand-text strong {
@@ -207,6 +209,8 @@ svg { display: block; }
   font-weight: 700;
   letter-spacing: -0.03em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .brand-text small {
   font-size: 11.5px;
@@ -1374,11 +1378,14 @@ body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 640px) {
   :root { --pad: 18px; --gap: 14px; --r-lg: 24px; --page-x: 14px; }
   .mast { min-height: 56px; gap: 10px; }
+  .brand { gap: 9px; }
   .brand-icon { width: 34px; height: 34px; border-radius: 11px; }
   .brand-icon svg { width: 19px; height: 19px; }
   .brand-text strong { font-size: 16px; }
   .brand-text small { font-size: 11px; }
-  .pill-btn { min-height: 36px; padding: 0 11px; font-size: 12.5px; }
+  .utilities { gap: 6px; }
+  #btn-capture { display: none; }
+  .pill-btn { min-height: 36px; padding: 0 12px; gap: 5px; font-size: 12.5px; }
   .icon-btn { width: 36px; height: 36px; }
   .source { min-height: 34px; padding: 0 10px; font-size: 12px; }
   .nav-dock a { min-height: 34px; padding: 0 14px; font-size: 13px; }
@@ -1405,6 +1412,10 @@ body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
   .channel-mix { grid-template-columns: minmax(0, 1fr); }
   .expense-detail { padding-left: 14px; }
   .expense-tick { width: 1px; }
+}
+
+@media (max-width: 420px) {
+  .brand-text small { display: none; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
