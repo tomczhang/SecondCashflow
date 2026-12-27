@@ -811,3 +811,25 @@ test('第3轮 P2-2：异常账单金额降级为 0 时不占用下一项，全�
   assert.equal(allBad.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥9,500');
   assert.doesNotMatch(allBad.byId.get('next-goal').textContent, /-/);
 });
+
+test('移动端顶栏防重叠：品牌区限制在网格轨道内，小屏隐藏截图按钮与窄屏隐藏副标题', async () => {
+  const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
+  const brandBlock = css.match(/\.brand\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(brandBlock, /min-width:\s*0\s*;/);
+  assert.match(brandBlock, /max-width:\s*100%\s*;/);
+
+  const brandTextBlock = css.match(/\.brand-text\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(brandTextBlock, /min-width:\s*0\s*;/);
+  assert.match(brandTextBlock, /overflow:\s*hidden\s*;/);
+
+  const subtitleBlock = css.match(/\.brand-text small\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(subtitleBlock, /white-space:\s*nowrap\s*;/);
+  assert.match(subtitleBlock, /overflow:\s*hidden\s*;/);
+  assert.match(subtitleBlock, /text-overflow:\s*ellipsis\s*;/);
+
+  const mobile640 = css.match(/@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(mobile640, /#btn-capture\s*\{\s*display:\s*none\s*;\s*\}/);
+
+  const mobile420 = css.match(/@media\s*\(max-width:\s*420px\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(mobile420, /\.brand-text small\s*\{\s*display:\s*none\s*;\s*\}/);
+});
