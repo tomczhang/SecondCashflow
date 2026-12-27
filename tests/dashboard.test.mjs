@@ -183,3 +183,293 @@ test('凭据只发往 GitHub，拒绝其他账号和公开仓库，写入时校�
   hidden = false;
   await assert.rejects(first.save([]), /私有/);
 });
+
+// Lightweight DOM harness to test public dashboard UI (app.js) in Node without external deps
+async function mountDashboard(progressData, {
+  prefersDark = false,
+  reducedMotion = false,
+  storedTheme = null,
+  search = '',
+  hostname = 'localhost'
+} = {}) {
+  const vm = await import('node:vm');
+  const appCode = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+
+  class FakeClassList {
+    constructor(el) { this.el = el; this.set = new Set(); }
+    add(...cls) { cls.forEach(c => this.set.add(c)); }
+    remove(...cls) { cls.forEach(c => this.set.delete(c)); }
+    toggle(c, force) {
+      if (force === undefined) return this.set.has(c) ? (this.set.delete(c), false) : (this.set.add(c), true);
+      if (force) this.set.add(c); else this.set.delete(c);
+      return force;
+    }
+    contains(c) { return this.set.has(c); }
+  }
+
+  class FakeNode {
+    constructor(tag, ns = null) {
+      this.tagName = tag.toLowerCase();
+      this.namespaceURI = ns;
+      this.attrs = new Map();
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = new Map();
+      this.style = {};
+      this.dataset = {};
+      this.classList = new FakeClassList(this);
+      this.hidden = false;
+      this._text = '';
+      this.animateCalls = [];
+    }
+    set className(v) {
+      this.attrs.set('class', v);
+      this.classList.set = new Set(String(v).split(/\s+/).filter(Boolean));
+    }
+    get className() { return Array.from(this.classList.set).join(' '); }
+    set id(v) { this.attrs.set('id', v); }
+    get id() { return this.attrs.get('id') || ''; }
+    set textContent(v) {
+      this._text = String(v ?? '');
+      this.children = [];
+    }
+    get textContent() {
+      if (this.children.length === 0) return this._text;
+      return this.children.map(c => c.textContent).join('');
+    }
+    setAttribute(k, v) {
+      const s = String(v);
+      this.attrs.set(k, s);
+      if (k === 'class') this.className = s;
+      if (k.startsWith('data-')) this.dataset[k.slice(5)] = s;
+    }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    removeAttribute(k) { this.attrs.delete(k); }
+    append(...nodes) {
+      for (const n of nodes) {
+        const child = typeof n === 'string' ? Object.assign(new FakeNode('#text'), { _text: n }) : n;
+        child.parentNode = this;
+        this.children.push(child);
+      }
+    }
+    replaceChildren(...nodes) {
+      this.children = [];
+      this._text = '';
+      this.append(...nodes);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    dispatchEvent(type, ev = {}) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    click() { this.dispatchEvent('click', { target: this }); }
+    focus() {}
+    scrollIntoView() {}
+    contains(target) {
+      if (target === this) return true;
+      return this.children.some(c => c.contains?.(target));
+    }
+    animate(frames, opts) {
+      this.animateCalls.push({ frames, opts });
+      return { cancel() {} };
+    }
+    findAll(pred, acc = []) {
+      if (pred(this)) acc.push(this);
+      for (const c of this.children) c.findAll?.(pred, acc);
+      return acc;
+    }
+    querySelector(sel) {
+      if (sel === '[aria-pressed="true"]') return this.findAll(n => n.getAttribute('aria-pressed') === 'true')[0] || null;
+      return null;
+    }
+  }
+
+  const byId = new Map();
+  const makeId = (id, tag = 'div', extra = {}) => {
+    const node = new FakeNode(tag);
+    node.id = id;
+    Object.assign(node, extra);
+    byId.set(id, node);
+    return node;
+  };
+
+  [
+    'author', 'site-title', 'site-subtitle', 'privacy-note', 'updated-at', 'city',
+    'cashflow-formula', 'footer-tagline', 'hero-title', 'footer-links', 'demo-notice',
+    'month-picker', 'month-select', 'month-menu', 'month-count', 'current-month',
+    'month-stage', 'month-stage-sep', 'btn-capture', 'btn-exit-capture', 'btn-theme',
+    'theme-icon', 'circuit-banner', 'circuit-banner-text', 'cashflow-amount',
+    'cashflow-target', 'cashflow-pct', 'next-goal', 'active-channels', 'lit-bills',
+    'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-chart',
+    'health-period', 'sla-grid', 'expense-list', 'expense-head-status', 'cashflow-days',
+    'income-stack', 'channel-mix', 'total-posts', 'total-followers', 'followers-badge',
+    'oss-count', 'total-stars', 'recent-posts', 'recent-tools', 'post-list', 'tool-list'
+  ].forEach(id => makeId(id));
+  byId.get('trend-chart').clientWidth = 520;
+
+  const trendTabs = ['cashflow', 'followers', 'stars'].map((metric) => {
+    const b = new FakeNode('button');
+    b.dataset.metric = metric;
+    b.setAttribute('aria-pressed', String(metric === 'cashflow'));
+    return b;
+  });
+
+  const store = new Map();
+  if (storedTheme !== null) store.set('sc-theme', storedTheme);
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v))
+  };
+
+  const documentElement = new FakeNode('html');
+  const body = new FakeNode('body');
+  const document = {
+    documentElement,
+    body,
+    getElementById: (id) => byId.get(id) || null,
+    createElement: (tag) => new FakeNode(tag),
+    createElementNS: (ns, tag) => new FakeNode(tag, ns),
+    createTextNode: (t) => Object.assign(new FakeNode('#text'), { _text: String(t) }),
+    querySelectorAll: (sel) => (sel === '#trend-tabs button' ? trendTabs : []),
+    addEventListener: () => {}
+  };
+
+  const windowObj = {
+    matchMedia: (q) => ({
+      matches: q.includes('prefers-color-scheme: dark') ? prefersDark : q.includes('prefers-reduced-motion') ? reducedMotion : false,
+      addEventListener: () => {}
+    })
+  };
+
+  const sandbox = {
+    window: windowObj,
+    document,
+    localStorage,
+    location: { search, hostname, hash: '' },
+    URLSearchParams,
+    Intl,
+    fetch: async () => ({ ok: true, status: 200, json: async () => progressData })
+  };
+
+  vm.runInNewContext(appCode, sandbox);
+  await new Promise(r => setImmediate(r));
+  return { byId, documentElement, localStorage, trendTabs };
+}
+
+const sampleBase = {
+  meta: {
+    title: '汤姆喵 · 副业现金流进度仪表盘',
+    subtitle: '副标题',
+    author: '汤姆喵',
+    tagline: '小满即万全',
+    privacyNote: '隐私说明',
+    updatedAt: '2026-12-20',
+    links: { github: 'https://github.com/tomczhang/SecondCashflow' }
+  },
+  goals: {
+    currency: '¥',
+    city: '杭州',
+    monthlyBaseTarget: 10000,
+    cashflowTitle: '家庭刚性月开销覆盖进度',
+    cashflowFormula: '公式',
+    expenseItems: [
+      { id: 'utilities', name: '水电物业宽带话费', amount: 700, desc: '' },
+      { id: 'groceries', name: '全家买菜', amount: 9300, desc: '' }
+    ]
+  },
+  openSourceAssets: []
+};
+
+test('主题切换：默认跟随系统偏好，手动切换持久化到 localStorage', async () => {
+  const data = {
+    ...sampleBase,
+    months: [{
+      month: '2026-12', cashflowAmount: 0, channels: [],
+      impact: { posts: [], totalStars: 0, totalFollowers: 100 },
+      sla: [], weight: { latest: null, average: null, change: null, changeFrom: null, days: 0 }
+    }]
+  };
+
+  // 默认跟随系统深色偏好
+  const sysDark = await mountDashboard(data, { prefersDark: true });
+  assert.equal(sysDark.documentElement.dataset.theme, 'dark');
+  assert.equal(sysDark.localStorage.getItem('sc-theme'), null);
+
+  // 手动切换为浅色并持久化
+  sysDark.byId.get('btn-theme').click();
+  assert.equal(sysDark.documentElement.dataset.theme, 'light');
+  assert.equal(sysDark.localStorage.getItem('sc-theme'), 'light');
+
+  // 再次加载时 localStorage 优先于系统偏好
+  const persisted = await mountDashboard(data, { prefersDark: true, storedTheme: 'light' });
+  assert.equal(persisted.documentElement.dataset.theme, 'light');
+});
+
+test('健康小卡：单月数据不画折线，多月汇总才画折线；体重单条记录隐藏变化', async () => {
+  const singleMonthData = {
+    ...sampleBase,
+    months: [{
+      month: '2026-12',
+      cashflowAmount: 12000,
+      channels: [{ name: '平台激励', amount: 12000 }],
+      impact: { posts: [] },
+      sla: [
+        { key: 'sleep', name: '睡眠超过 7 小时', actual: 10, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+        { key: 'exercise', name: '消耗超过 600 千卡', actual: 8, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+        { key: 'family', name: '周末陪娃', actual: 2, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+      ],
+      weight: { latest: 72.4, average: 72.4, change: null, changeFrom: null, days: 1 }
+    }]
+  };
+
+  const single = await mountDashboard(singleMonthData, { reducedMotion: true });
+  // 单月不画任何迷你折线
+  const singleSparks = single.byId.get('sla-grid').findAll(n => n.classList.contains('metric-spark'));
+  assert.equal(singleSparks.length, 0);
+
+  // 体重单条记录隐藏变化量（只显示月均，不含 较月初 / 较上月）
+  const weightText = single.byId.get('sla-grid').children[3].textContent;
+  assert.match(weightText, /72\.4/);
+  assert.match(weightText, /月均 72\.4 kg/);
+  assert.doesNotMatch(weightText, /较月初|较上月/);
+
+  // 覆盖率 >= 100% 时环封顶 100，文字显示实际值 120%，且减少动态效果时不触发动画
+  assert.equal(single.byId.get('ring-progress').getAttribute('stroke-dasharray'), '100 100');
+  assert.equal(single.byId.get('cashflow-pct').textContent, '120%');
+  assert.equal(single.byId.get('ring-progress').animateCalls.length, 0);
+
+  // 无粉丝与 Star 公开汇总数据时隐藏后两项趋势切换
+  assert.equal(single.trendTabs[0].hidden, false);
+  assert.equal(single.trendTabs[1].hidden, true);
+  assert.equal(single.trendTabs[2].hidden, true);
+
+  // 多月数据：仅基于公开月度汇总绘制折线，且展示较上月变化
+  const multiMonthData = {
+    ...sampleBase,
+    months: [
+      singleMonthData.months[0],
+      {
+        month: '2027-01',
+        cashflowAmount: 5000,
+        channels: [{ name: '平台激励', amount: 5000 }],
+        impact: { posts: [], totalFollowers: 15000, totalStars: 12 },
+        sla: [
+          { key: 'sleep', name: '睡眠超过 7 小时', actual: 20, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+          { key: 'exercise', name: '消耗超过 600 千卡', actual: 18, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+          { key: 'family', name: '周末陪娃', actual: 4, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+        ],
+        weight: { latest: 71.8, average: 72.0, change: -0.6, changeFrom: 'prevMonth', days: 3 }
+      }
+    ]
+  };
+
+  const multi = await mountDashboard(multiMonthData);
+  const multiSparks = multi.byId.get('sla-grid').findAll(n => n.classList.contains('metric-spark'));
+  assert.equal(multiSparks.length, 4);
+  const multiWeightText = multi.byId.get('sla-grid').children[3].textContent;
+  assert.match(multiWeightText, /较上月 -0\.6 kg/);
+  assert.equal(multi.trendTabs[1].hidden, false);
+  assert.equal(multi.trendTabs[2].hidden, false);
+});
