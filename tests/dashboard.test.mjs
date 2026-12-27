@@ -641,3 +641,130 @@ test('账单阶梯连续进度条：填充比例、动态分界刻度位置与�
   assert.equal(overFill.style.width, '100%');
   assert.equal(overBar.getAttribute('aria-valuenow'), '10000');
 });
+
+test('P1-1 整数分口径：9999.99 与 699.99 不因四舍五入显示已覆盖或还差 ¥0', async () => {
+  const full8 = [
+    { id: 'utilities', name: '水电物业宽带话费', amount: 700, desc: '' },
+    { id: 'groceries', name: '全家买菜', amount: 2400, desc: '' },
+    { id: 'daily', name: '商超日用', amount: 800, desc: '' },
+    { id: 'commute', name: '养车通勤', amount: 1000, desc: '' },
+    { id: 'child', name: '娃的生活费学费', amount: 600, desc: '' },
+    { id: 'medical', name: '日常医疗', amount: 500, desc: '' },
+    { id: 'social_security', name: '社保', amount: 1400, desc: '' },
+    { id: 'insurance', name: '商业保险', amount: 2600, desc: '' }
+  ];
+
+  // 9999.99 / 10000：保留分、覆盖率 99.9%、仅点亮 7/8、商业保险还差 ¥0.01
+  const almostAll = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: full8 },
+    months: [{ month: '2026-12', cashflowAmount: 9999.99, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  assert.equal(almostAll.byId.get('cashflow-amount').textContent, '¥9,999.99');
+  assert.equal(almostAll.byId.get('cashflow-pct').textContent, '99.9%');
+  assert.equal(almostAll.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
+  assert.equal(almostAll.byId.get('lit-bills').textContent, '7/8');
+  assert.equal(almostAll.byId.get('expense-summary-text').textContent, '已覆盖 ¥9,999.99 / ¥10,000');
+  assert.equal(almostAll.byId.get('expense-stack').getAttribute('aria-valuenow'), '9999.99');
+  const lastBillText = almostAll.byId.get('expense-list').children[7].textContent;
+  assert.match(lastBillText, /还差 ¥0\.01/);
+  assert.doesNotMatch(lastBillText, /还差 ¥0(?!\.)/);
+
+  // 699.99 / 700：第一项未点亮，显示还差 ¥0.01 与 99%
+  const almostFirst = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: full8 },
+    months: [{ month: '2026-12', cashflowAmount: 699.99, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  assert.equal(almostFirst.byId.get('lit-bills').textContent, '0/8');
+  const firstBill = almostFirst.byId.get('expense-list').children[0];
+  assert.match(firstBill.textContent, /还差 ¥0\.01/);
+  const firstBar = firstBill.findAll(n => n.classList.contains('expense-curr-bar'))[0];
+  assert.equal(firstBar.getAttribute('aria-valuenow'), '99');
+});
+
+test('P1-2 异常金额对象（{toString: null}）不抛 TypeError，页面正常降级渲染', async () => {
+  const hostile = await mountDashboard({
+    ...sampleBase,
+    goals: {
+      ...sampleBase.goals,
+      monthlyBaseTarget: { toString: null },
+      expenseItems: [
+        { id: 'bad', name: '异常项', amount: { toString: null }, desc: '' },
+        { id: 'good', name: '正常项', amount: 1000, desc: '' }
+      ]
+    },
+    months: [{
+      month: '2026-12',
+      cashflowAmount: { toString: null },
+      channels: [{ name: '渠道', amount: { toString: null } }],
+      impact: { posts: [], totalStars: { toString: null } },
+      sla: [],
+      weight: {}
+    }]
+  });
+  assert.equal(hostile.byId.get('cashflow-amount').textContent, '¥0');
+  assert.equal(hostile.byId.get('cashflow-target').textContent, '¥1,000');
+  assert.equal(hostile.byId.get('expense-list').children.length, 2);
+});
+
+test('P2-1 小值计数指标（Star 最大值为 6）纵轴刻度严格等距整数', async () => {
+  const starSmall = await mountDashboard({
+    ...sampleBase,
+    months: [
+      { month: '2026-11', cashflowAmount: 0, channels: [], impact: { posts: [], totalStars: 2 }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 0, channels: [], impact: { posts: [], totalStars: 6 }, sla: [], weight: {} }
+    ]
+  });
+  starSmall.trendTabs[2].click(); // switch to Star
+  const svg = starSmall.byId.get('trend-chart').children[0];
+  const tickTexts = svg.children
+    .filter(n => n.tagName === 'text' && n.getAttribute('text-anchor') === 'end')
+    .map(n => Number(n.textContent));
+  assert.ok(tickTexts.length >= 3);
+  assert.equal(tickTexts[0], 0);
+  const step = tickTexts[1] - tickTexts[0];
+  assert.ok(Number.isInteger(step) && step >= 1);
+  for (let i = 1; i < tickTexts.length; i++) {
+    assert.equal(tickTexts[i] - tickTexts[i - 1], step, `刻度应严格等距: ${tickTexts.join(',')}`);
+  }
+});
+
+test('P2-2 账单百分比整数分计算无 IEEE-754 浮点误差（203/399/406 ÷ 700）', async () => {
+  const cases = [
+    [203, '29'],
+    [399, '57'],
+    [406, '58']
+  ];
+  for (const [amt, expectedPct] of cases) {
+    const m = await mountDashboard({
+      ...sampleBase,
+      goals: {
+        ...sampleBase.goals,
+        expenseItems: [{ id: 'utilities', name: '水电', amount: 700, desc: '' }]
+      },
+      months: [{ month: '2026-12', cashflowAmount: amt, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+    });
+    const currBar = m.byId.get('expense-list').findAll(n => n.classList.contains('expense-curr-bar'))[0];
+    assert.equal(currBar.getAttribute('aria-valuenow'), expectedPct, `${amt}/700 应为 ${expectedPct}%`);
+  }
+});
+
+test('P2-3 趋势图每个柱子具备含月份和完整数值的 ARIA 标签与 title', async () => {
+  const mounted = await mountDashboard({
+    ...sampleBase,
+    months: [
+      { month: '2026-11', cashflowAmount: 123456789, channels: [], impact: { posts: [] }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 98765432, channels: [], impact: { posts: [] }, sla: [], weight: {} }
+    ]
+  });
+  const svg = mounted.byId.get('trend-chart').children[0];
+  const groups = svg.findAll(n => n.tagName === 'g');
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].getAttribute('role'), 'img');
+  assert.equal(groups[0].getAttribute('aria-label'), '2026年11月：¥123,456,789');
+  assert.equal(groups[1].getAttribute('role'), 'img');
+  assert.equal(groups[1].getAttribute('aria-label'), '2026年12月：¥98,765,432');
+  const titles = groups.map(g => g.findAll(n => n.tagName === 'title')[0]?.textContent);
+  assert.deepEqual(titles, ['2026年11月：¥123,456,789', '2026年12月：¥98,765,432']);
+});

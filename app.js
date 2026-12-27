@@ -48,7 +48,17 @@
   };
 
   const finiteNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const parseNumericField = (v) => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'string' && v.trim() !== '') {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    return null;
+  };
   const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const toCents = (v) => Math.round((finiteNum(v) ?? 0) * 100);
+  const fromCents = (c) => c / 100;
 
   // Theme management: default follows prefers-color-scheme, manual toggle persists safely
   let memoryTheme = null;
@@ -142,15 +152,16 @@
       .map((item, idx) => ({
         id: typeof item.id === 'string' && item.id ? item.id : `item-${idx}`,
         name: typeof item.name === 'string' && item.name ? item.name : '未命名账单',
-        amount: Math.max(0, finiteNum(Number(item.amount)) ?? 0),
+        amount: Math.max(0, parseNumericField(item.amount) ?? 0),
         desc: typeof item.desc === 'string' ? item.desc : ''
       }));
 
+    const parsedBaseTarget = parseNumericField(rawGoals.monthlyBaseTarget);
     const goals = {
       currency: typeof rawGoals.currency === 'string' && rawGoals.currency ? rawGoals.currency : '¥',
       city: typeof rawGoals.city === 'string' ? rawGoals.city : '',
-      monthlyBaseTarget: finiteNum(Number(rawGoals.monthlyBaseTarget)) > 0
-        ? Number(rawGoals.monthlyBaseTarget)
+      monthlyBaseTarget: parsedBaseTarget !== null && parsedBaseTarget > 0
+        ? parsedBaseTarget
         : 10000,
       cashflowTitle: typeof rawGoals.cashflowTitle === 'string' && rawGoals.cashflowTitle
         ? rawGoals.cashflowTitle
@@ -282,47 +293,75 @@
   const { meta, goals, openSourceAssets, months } = normalizeData(rawData);
   const currency = goals.currency;
   const expenseItems = goals.expenseItems;
-  const monthlyBase =
+  const monthlyBaseCents =
     expenseItems.length > 0
-      ? expenseItems.reduce((sum, item) => sum + item.amount, 0)
-      : goals.monthlyBaseTarget;
+      ? expenseItems.reduce((sum, item) => sum + toCents(item.amount), 0)
+      : toCents(goals.monthlyBaseTarget);
+  const monthlyBase = fromCents(monthlyBaseCents);
 
-  const fmtMoney = (n) => `${currency}${Math.round(Number(n) || 0).toLocaleString('zh-CN')}`;
+  const fmtMoneyCents = (cents) => {
+    const safe = Number.isFinite(cents) ? Math.round(cents) : 0;
+    if (safe % 100 === 0) {
+      return `${currency}${Math.round(safe / 100).toLocaleString('zh-CN')}`;
+    }
+    return `${currency}${(safe / 100).toLocaleString('zh-CN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}`;
+  };
+  const fmtMoney = (n) => fmtMoneyCents(toCents(n));
   const fmtPct = (v) => {
-    const rounded = Math.round((Number(v) || 0) * 10) / 10;
+    const safe = finiteNum(v) ?? 0;
+    const rounded = Math.round(safe * 10) / 10;
     return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+  };
+  const calcPctFromCents = (amountCents, baseCents) => {
+    if (baseCents <= 0) return 0;
+    if (amountCents < baseCents) {
+      return Math.min(99.9, Math.floor((amountCents * 1000) / baseCents) / 10);
+    }
+    return Math.round((amountCents * 1000) / baseCents) / 10;
   };
   const fmtTrimmed = (n) => {
     const r = Math.round(n * 10) / 10;
     return Number.isInteger(r) ? r.toLocaleString('zh-CN') : r.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   };
   const fmtCompact = (v, prefix = '') => {
-    const n = Number(v) || 0;
+    const n = finiteNum(v) ?? 0;
     if (n === 0) return prefix ? `${prefix}0` : '0';
     if (n >= 1e8) return `${prefix}${fmtTrimmed(n / 1e8)}亿`;
     if (n >= 1e4) return `${prefix}${fmtTrimmed(n / 1e4)}万`;
-    return `${prefix}${Math.round(n).toLocaleString('zh-CN')}`;
+    if (prefix) return fmtMoney(n);
+    return Number.isInteger(n) ? n.toLocaleString('zh-CN') : fmtTrimmed(n);
   };
   const fmtTick = (v, prefix = '') => {
-    const n = Number(v) || 0;
+    const n = finiteNum(v) ?? 0;
     if (n === 0) return '0';
     if (n >= 1e8) return `${prefix}${fmtTrimmed(n / 1e8)}亿`;
     if (n >= 1e4) return `${prefix}${fmtTrimmed(n / 1e4)}万`;
     if (n >= 1e3) return `${prefix}${fmtTrimmed(n / 1e3)}千`;
-    return `${prefix}${Math.round(n).toLocaleString('zh-CN')}`;
+    return `${prefix}${Number.isInteger(n) ? n.toLocaleString('zh-CN') : fmtTrimmed(n)}`;
   };
-  // Compute clean Y-axis ticks using 1, 2, 2.5, 5 × 10^n step sizes
-  const niceAxis = (rawMax) => {
+  // Compute clean Y-axis ticks using nice step sizes (1, 2, 5 × 10^n for integer counts; 1, 2, 2.5, 5 × 10^n for currency)
+  const niceAxis = (rawMax, { integerOnly = false } = {}) => {
     const target = Math.max(1, rawMax * 1.12);
     const roughStep = target / 3;
     const exp = Math.floor(Math.log10(Math.max(roughStep, 1e-6)));
     const base = 10 ** exp;
-    const niceMultipliers = [1, 2, 2.5, 5, 10];
-    const mult = niceMultipliers.find((m) => m * base >= roughStep) || 10;
-    const step = Math.max(1, mult * base);
+    const niceMultipliers = integerOnly ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
+    let step = null;
+    for (const m of niceMultipliers) {
+      const cand = Number((m * base).toPrecision(12));
+      if (integerOnly && (!Number.isInteger(cand) || cand < 1)) continue;
+      if (cand >= roughStep) {
+        step = cand;
+        break;
+      }
+    }
+    if (step === null) step = Math.max(1, Math.ceil(roughStep));
     const count = Math.max(2, Math.ceil(target / step));
-    const max = step * count;
-    const ticks = Array.from({ length: count + 1 }, (_, i) => i * step);
+    const max = Number((step * count).toPrecision(12));
+    const ticks = Array.from({ length: count + 1 }, (_, i) => Number((i * step).toPrecision(12)));
     return { step, max, ticks };
   };
   const estimateTextWidth = (str, fontSize = 11.5) => {
@@ -338,18 +377,14 @@
       return Math.max(0, m.cashflowAmount);
     }
     if (Array.isArray(m.channels) && m.channels.some((c) => typeof c.amount === 'number')) {
-      return Math.max(
-        0,
-        m.channels.reduce((sum, c) => sum + (Number(c.amount) || 0), 0)
+      return fromCents(
+        Math.max(0, m.channels.reduce((sum, c) => sum + toCents(c.amount), 0))
       );
     }
-    return Math.max(0, ((Number(m.coveragePct) || 0) / 100) * monthlyBase);
+    return fromCents(Math.max(0, Math.round((((finiteNum(m.coveragePct) ?? 0) / 100) * monthlyBaseCents))));
   };
 
-  const getMonthPct = (m) => {
-    if (monthlyBase <= 0) return 0;
-    return Math.round((getMonthAmount(m) / monthlyBase) * 1000) / 10;
-  };
+  const getMonthPct = (m) => calcPctFromCents(toCents(getMonthAmount(m)), monthlyBaseCents);
 
   // Local preview never changes recorded amounts or the public dashboard.
   const sample = new URLSearchParams(location.search).get('demo');
@@ -576,7 +611,7 @@
     }
 
     const rawMax = Math.max(cfg.target || 0, ...numericValues, 1);
-    const axis = niceAxis(rawMax);
+    const axis = niceAxis(rawMax, { integerOnly: activeTrendMetric !== 'cashflow' });
     const ceilMax = axis.max;
     const tickLabels = axis.ticks.map((v) => cfg.formatTick(v));
     const maxTickW = Math.max(...tickLabels.map((t) => estimateTextWidth(t, 11)));
@@ -700,8 +735,11 @@
 
     barMeta.forEach(({ idx, m, val, cx, label }) => {
       const isActive = idx === activeIndex;
+      const [yr, mo] = m.month.split('-');
+      const monthCn = `${yr}年${Number(mo)}月`;
+      const barAriaLabel = `${monthCn}：${cfg.formatFull(val)}`;
       const children = [
-        svgEl('title', { textContent: `${m.month}：${cfg.formatFull(val)}` })
+        svgEl('title', { textContent: barAriaLabel })
       ];
 
       if (val === null) {
@@ -759,7 +797,7 @@
         })
       );
 
-      svg.append(svgEl('g', {}, children));
+      svg.append(svgEl('g', { role: 'img', 'aria-label': barAriaLabel }, children));
     });
 
     chart.replaceChildren(svg);
@@ -779,13 +817,15 @@
   reduceMotion.addEventListener?.('change', () => ringAnim?.cancel());
 
   function renderHero(m, amount, pct, paidCount) {
+    const amountCents = Math.max(0, toCents(amount));
     const capped = Math.min(100, Math.max(0, pct));
-    const amountText = fmtMoney(amount);
+    const amountText = fmtMoneyCents(amountCents);
+    const targetText = fmtMoneyCents(monthlyBaseCents);
     const pctText = fmtPct(pct);
 
     const amtEl = $('cashflow-amount');
     amtEl.textContent = amountText;
-    $('cashflow-target').textContent = fmtMoney(monthlyBase);
+    $('cashflow-target').textContent = targetText;
 
     // Adaptive sizing for large amounts & stacked hero layout when amount is very wide
     const heroCard = $('hero-card');
@@ -803,22 +843,24 @@
     pctEl.classList.toggle('pct-sm', pctText.length >= 7 && pctText.length <= 8);
     pctEl.classList.toggle('pct-xs', pctText.length >= 9);
 
-    const surplus = amount > monthlyBase ? `，结余 ${fmtMoney(amount - monthlyBase)}` : '';
+    const coveredAll = monthlyBaseCents > 0 && amountCents >= monthlyBaseCents;
+    const surplusCents = amountCents - monthlyBaseCents;
+    const surplus = surplusCents > 0 ? `，结余 ${fmtMoneyCents(surplusCents)}` : '';
     $('next-goal').textContent = !m
       ? '暂无月度公开记录'
-      : amount >= monthlyBase
-        ? `已覆盖 ${fmtMoney(monthlyBase)} 刚性底盘${surplus}`
-        : `距 ${fmtMoney(monthlyBase)} 底盘还差 ${fmtMoney(monthlyBase - amount)}`;
+      : coveredAll
+        ? `已覆盖 ${targetText} 刚性底盘${surplus}`
+        : `距 ${targetText} 底盘还差 ${fmtMoneyCents(monthlyBaseCents - amountCents)}`;
 
     const activeChannels = m && Array.isArray(m.channels)
-      ? m.channels.filter((c) => (Number(c.amount) || 0) > 0).length
+      ? m.channels.filter((c) => toCents(c.amount) > 0).length
       : 0;
     $('active-channels').textContent = demo ? '模拟' : String(activeChannels);
     $('lit-bills').textContent = `${paidCount}/${expenseItems.length}`;
 
     $('ring-svg').setAttribute(
       'aria-label',
-      `家庭刚性月开销覆盖率 ${pctText}，当前 ${amountText}，目标 ${fmtMoney(monthlyBase)}`
+      `家庭刚性月开销覆盖率 ${pctText}，当前 ${amountText}，目标 ${targetText}`
     );
 
     ringAnim?.cancel();
@@ -846,7 +888,8 @@
   };
 
   function renderExpenses(amount) {
-    let cumulative = 0;
+    const amountCents = Math.max(0, toCents(amount));
+    let cumulativeCents = 0;
     let paidCount = 0;
     let foundCurrent = false;
     const list = $('expense-list');
@@ -858,30 +901,30 @@
     const boundaries = [];
 
     expenseItems.forEach((item, idx) => {
-      const cost = item.amount;
-      const covered = Math.min(cost, Math.max(0, amount - cumulative));
-      cumulative += cost;
-      if (idx < expenseItems.length - 1 && monthlyBase > 0) {
-        const posPct = (cumulative / monthlyBase) * 100;
+      const costCents = Math.max(0, toCents(item.amount));
+      const coveredCents = Math.min(costCents, Math.max(0, amountCents - cumulativeCents));
+      cumulativeCents += costCents;
+      if (idx < expenseItems.length - 1 && monthlyBaseCents > 0) {
+        const posPct = (cumulativeCents / monthlyBaseCents) * 100;
         if (posPct > 0 && posPct < 100) {
-          boundaries.push({ cumulative, posPct });
+          boundaries.push({ cumulativeCents, posPct });
         }
       }
-      const done = cost > 0 && covered >= cost;
+      const done = costCents > 0 && coveredCents >= costCents;
       const current = !done && !foundCurrent;
       if (done) paidCount++;
       if (current) foundCurrent = true;
 
-      // Floor progress and cap unlit items at 99% so an unlit bill never displays 100%
-      const ratioPct = cost > 0
-        ? (done ? 100 : Math.min(99, Math.floor((covered / cost) * 100)))
+      // Integer cents division avoids IEEE-754 floor errors (e.g. 203/700 = 29%); unlit items cap at 99%
+      const ratioPct = costCents > 0
+        ? (done ? 100 : Math.min(99, Math.floor((coveredCents * 100) / costCents)))
         : 0;
 
-      const remaining = Math.max(0, cost - covered);
+      const remainingCents = Math.max(0, costCents - coveredCents);
       const badgeText = done
         ? '已点亮'
         : current
-          ? `还差 ${fmtMoney(remaining)}`
+          ? `还差 ${fmtMoneyCents(remainingCents)}`
           : '待点亮';
 
       const li = el('li', {
@@ -900,7 +943,7 @@
       const row = el('div', { className: 'expense-row' }, [
         stepIcon,
         nameWrap,
-        el('strong', { className: 'expense-amt num', textContent: fmtMoney(cost) })
+        el('strong', { className: 'expense-amt num', textContent: fmtMoneyCents(costCents) })
       ]);
 
       // Only the active in-progress item carries a thin 4px progress bar
@@ -922,7 +965,7 @@
       const detail = el('div', { className: 'expense-detail' }, [
         item.desc ? el('p', { textContent: item.desc }) : null,
         el('p', {
-          textContent: `已覆盖 ${fmtMoney(covered)}（${ratioPct}%） · 累计目标 ${fmtMoney(cumulative)}（${fmtPct(monthlyBase > 0 ? (cumulative / monthlyBase) * 100 : 0)}）`
+          textContent: `已覆盖 ${fmtMoneyCents(coveredCents)}（${ratioPct}%） · 累计目标 ${fmtMoneyCents(cumulativeCents)}（${fmtPct(monthlyBaseCents > 0 ? (cumulativeCents / monthlyBaseCents) * 100 : 0)}）`
         })
       ]);
 
@@ -930,8 +973,9 @@
       list.append(li);
     });
 
-    const cappedCovered = Math.min(Math.max(0, amount), monthlyBase);
-    const fillPct = monthlyBase > 0 ? clamp((cappedCovered / monthlyBase) * 100, 0, 100) : 0;
+    const cappedCoveredCents = Math.min(amountCents, monthlyBaseCents);
+    const cappedCovered = fromCents(cappedCoveredCents);
+    const fillPct = monthlyBaseCents > 0 ? clamp((cappedCoveredCents * 100) / monthlyBaseCents, 0, 100) : 0;
 
     if (progressBar) {
       if (fillPct > 0) {
@@ -940,8 +984,8 @@
           style: { width: `${fillPct}%` }
         }));
       }
-      boundaries.forEach(({ cumulative: markAmt, posPct }) => {
-        const isFilled = cappedCovered >= markAmt;
+      boundaries.forEach(({ cumulativeCents: markCents, posPct }) => {
+        const isFilled = cappedCoveredCents >= markCents;
         progressBar.append(el('span', {
           className: `expense-tick${isFilled ? ' is-filled' : ''}`,
           style: { left: `${posPct}%` },
@@ -950,16 +994,16 @@
       });
       progressBar.setAttribute('role', 'progressbar');
       progressBar.setAttribute('aria-valuemin', '0');
-      progressBar.setAttribute('aria-valuemax', String(Math.round(monthlyBase)));
-      progressBar.setAttribute('aria-valuenow', String(Math.round(cappedCovered)));
+      progressBar.setAttribute('aria-valuemax', String(fromCents(monthlyBaseCents)));
+      progressBar.setAttribute('aria-valuenow', String(cappedCovered));
       progressBar.setAttribute(
         'aria-label',
-        `已覆盖 ${fmtMoney(cappedCovered)}，共 ${fmtMoney(monthlyBase)}，已点亮 ${paidCount}/${expenseItems.length} 项`
+        `已覆盖 ${fmtMoneyCents(cappedCoveredCents)}，共 ${fmtMoneyCents(monthlyBaseCents)}，已点亮 ${paidCount}/${expenseItems.length} 项`
       );
     }
 
     if (summaryText) {
-      summaryText.textContent = `已覆盖 ${fmtMoney(cappedCovered)} / ${fmtMoney(monthlyBase)}`;
+      summaryText.textContent = `已覆盖 ${fmtMoneyCents(cappedCoveredCents)} / ${fmtMoneyCents(monthlyBaseCents)}`;
     }
     $('expense-head-status').textContent = `已点亮 ${paidCount} / ${expenseItems.length} 项`;
     return { paidCount };

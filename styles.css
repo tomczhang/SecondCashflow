@@ -1017,6 +1017,9 @@ svg { display: block; }
 }
 .expense-item.current .expense-badge {
   background: var(--accent-soft);
+  color: #8f2b05;
+}
+:root[data-theme="dark"] .expense-item.current .expense-badge {
   color: var(--accent);
 }
 
