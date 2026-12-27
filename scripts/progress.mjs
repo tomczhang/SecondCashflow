@@ -96,6 +96,8 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
       }
       weight = { latest: latestTenths / 10, average, change, changeFrom, days: values.length };
       prevWeightTenths = latestTenths;
+    } else {
+      prevWeightTenths = null;
     }
     months.push({
       month, cashflowAmount: sum(cents.values()) / 100,
