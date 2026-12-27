@@ -146,7 +146,7 @@
         <div class="grid g-4 vitals" id="sla-grid"></div>
       </section>
 
-      <section class="grid g-2 finance-grid" aria-label="家庭刚性账单与收入来源">
+      <section class="bento-lower" aria-label="家庭刚性账单、收入来源与成果">
         <article class="card expenses-card" id="expenses">
           <div class="card-head">
             <div>
@@ -162,80 +162,82 @@
           <ol id="expense-list" class="expense-list"></ol>
         </article>
 
-        <article class="card income-card no-capture" id="income">
-          <div class="card-head">
-            <div>
-              <h2>本月现金流来源</h2>
-              <p id="cashflow-days"></p>
+        <div class="bento-right no-capture">
+          <article class="card income-card" id="income">
+            <div class="card-head">
+              <div>
+                <h2>本月现金流来源</h2>
+                <p id="cashflow-days"></p>
+              </div>
             </div>
-          </div>
-          <div class="stack income-stack" id="income-stack" role="img" aria-label="收入来源占比条"></div>
-          <div class="channel-mix" id="channel-mix"></div>
-          <div class="income-notes">
-            <p id="cashflow-formula"></p>
-            <p id="privacy-note"></p>
-          </div>
-        </article>
+            <div class="stack income-stack" id="income-stack" role="img" aria-label="收入来源占比条"></div>
+            <div class="channel-mix" id="channel-mix"></div>
+            <div class="income-notes">
+              <p id="cashflow-formula"></p>
+              <p id="privacy-note"></p>
+            </div>
+          </article>
+
+          <section class="grid g-2 impact-grid bento-impact" id="impact" aria-label="内容与开源进展">
+            <article class="card impact-card">
+              <div class="impact-top">
+                <div class="impact-title">
+                  <span class="metric-ico" style="--c: var(--c-sleep)" aria-hidden="true">
+                    <svg><use href="icons.svg#article"/></svg>
+                  </span>
+                  <h2>累计发布内容</h2>
+                </div>
+                <span class="chip chip-up" id="followers-badge">
+                  <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#users-fill"/></svg>
+                  粉丝 <b class="num" id="total-followers">—</b>
+                </span>
+              </div>
+              <p class="impact-count"><b class="num" id="total-posts">0</b> <span>期</span></p>
+              <div class="list-head">
+                <h3>最近发布</h3>
+                <a href="#posts">全部内容 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
+              </div>
+              <ul class="recent-list" id="recent-posts"></ul>
+            </article>
+
+            <article class="card impact-card">
+              <div class="impact-top">
+                <div class="impact-title">
+                  <span class="metric-ico" style="--c: var(--c-body)" aria-hidden="true">
+                    <svg><use href="icons.svg#code"/></svg>
+                  </span>
+                  <h2>开源工具</h2>
+                </div>
+                <span class="chip chip-warn" title="已上线工具的 GitHub Star 合计">
+                  <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#star-fill"/></svg>
+                  Star <b class="num" id="total-stars">—</b>
+                </span>
+              </div>
+              <p class="impact-count"><b class="num" id="oss-count">0</b> <span>个</span></p>
+              <div class="list-head">
+                <h3>最近上线</h3>
+                <a href="#tools">全部工具 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
+              </div>
+              <ul class="recent-list" id="recent-tools"></ul>
+            </article>
+          </section>
+        </div>
       </section>
 
-      <section class="grid g-2 impact-grid no-capture" id="impact" aria-label="内容与开源进展">
-        <article class="card impact-card">
-          <div class="impact-top">
-            <div class="impact-title">
-              <span class="metric-ico" style="--c: var(--c-sleep)" aria-hidden="true">
-                <svg><use href="icons.svg#article"/></svg>
-              </span>
-              <h2>累计发布内容</h2>
-            </div>
-            <span class="chip chip-up" id="followers-badge">
-              <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#users-fill"/></svg>
-              粉丝 <b class="num" id="total-followers">—</b>
-            </span>
-          </div>
-          <p class="impact-count"><b class="num" id="total-posts">0</b> <span>期</span></p>
-          <div class="list-head">
-            <h3>最近发布</h3>
-            <a href="#posts">全部内容 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
-          </div>
-          <ul class="recent-list" id="recent-posts"></ul>
-        </article>
+      <section class="card metric-list no-capture" id="posts" tabindex="-1" aria-labelledby="posts-title">
+        <div class="list-head">
+          <h3 id="posts-title">已发布的内容</h3>
+          <a href="#impact">返回概览</a>
+        </div>
+        <ul id="post-list"></ul>
+      </section>
 
-        <article class="card impact-card">
-          <div class="impact-top">
-            <div class="impact-title">
-              <span class="metric-ico" style="--c: var(--c-body)" aria-hidden="true">
-                <svg><use href="icons.svg#code"/></svg>
-              </span>
-              <h2>开源工具</h2>
-            </div>
-            <span class="chip chip-warn" title="已上线工具的 GitHub Star 合计">
-              <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#star-fill"/></svg>
-              Star <b class="num" id="total-stars">—</b>
-            </span>
-          </div>
-          <p class="impact-count"><b class="num" id="oss-count">0</b> <span>个</span></p>
-          <div class="list-head">
-            <h3>最近上线</h3>
-            <a href="#tools">全部工具 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
-          </div>
-          <ul class="recent-list" id="recent-tools"></ul>
-        </article>
-
-        <section class="card metric-list" id="posts" tabindex="-1" aria-labelledby="posts-title">
-          <div class="list-head">
-            <h3 id="posts-title">已发布的内容</h3>
-            <a href="#impact">返回概览</a>
-          </div>
-          <ul id="post-list"></ul>
-        </section>
-
-        <section class="card metric-list" id="tools" tabindex="-1" aria-labelledby="tools-title">
-          <div class="list-head">
-            <h3 id="tools-title">已上线的开源工具</h3>
-            <a href="#impact">返回概览</a>
-          </div>
-          <ul id="tool-list"></ul>
-        </section>
+      <section class="card metric-list no-capture" id="tools" tabindex="-1" aria-labelledby="tools-title">
+        <div class="list-head">
+          <h3 id="tools-title">已上线的开源工具</h3>
+          <a href="#impact">返回概览</a>
+        </div>
+        <ul id="tool-list"></ul>
       </section>
     </main>
 

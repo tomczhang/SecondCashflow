@@ -293,10 +293,8 @@
   const { meta, goals, openSourceAssets, months } = normalizeData(rawData);
   const currency = goals.currency;
   const expenseItems = goals.expenseItems;
-  const monthlyBaseCents =
-    expenseItems.length > 0
-      ? expenseItems.reduce((sum, item) => sum + toCents(item.amount), 0)
-      : toCents(goals.monthlyBaseTarget);
+  const expenseSumCents = expenseItems.reduce((sum, item) => sum + toCents(item.amount), 0);
+  const monthlyBaseCents = expenseSumCents > 0 ? expenseSumCents : toCents(goals.monthlyBaseTarget);
   const monthlyBase = fromCents(monthlyBaseCents);
 
   const fmtMoneyCents = (cents) => {
@@ -844,13 +842,14 @@
     pctEl.classList.toggle('pct-xs', pctText.length >= 9);
 
     const coveredAll = monthlyBaseCents > 0 && amountCents >= monthlyBaseCents;
-    const surplusCents = amountCents - monthlyBaseCents;
+    const surplusCents = Math.max(0, amountCents - monthlyBaseCents);
+    const gapCents = Math.max(0, monthlyBaseCents - amountCents);
     const surplus = surplusCents > 0 ? `，结余 ${fmtMoneyCents(surplusCents)}` : '';
     $('next-goal').textContent = !m
       ? '暂无月度公开记录'
       : coveredAll
         ? `已覆盖 ${targetText} 刚性底盘${surplus}`
-        : `距 ${targetText} 底盘还差 ${fmtMoneyCents(monthlyBaseCents - amountCents)}`;
+        : `距 ${targetText} 底盘还差 ${fmtMoneyCents(gapCents)}`;
 
     const activeChannels = m && Array.isArray(m.channels)
       ? m.channels.filter((c) => toCents(c.amount) > 0).length
@@ -910,8 +909,9 @@
           boundaries.push({ cumulativeCents, posPct });
         }
       }
-      const done = costCents > 0 && coveredCents >= costCents;
-      const current = !done && !foundCurrent;
+      const validBill = costCents > 0;
+      const done = validBill && coveredCents >= costCents;
+      const current = validBill && !done && !foundCurrent;
       if (done) paidCount++;
       if (current) foundCurrent = true;
 
@@ -1350,11 +1350,13 @@
   }
 
   const renderMonth = (monthKey) => {
+    const demoAmountCents = demo ? Math.max(0, Math.round((monthlyBaseCents * Number(sample)) / 100)) : 0;
+
     if (months.length === 0) {
       $('month-stage').textContent = '';
       $('month-stage-sep').hidden = true;
-      const amount = demo ? (monthlyBase * Number(sample)) / 100 : 0;
-      const pct = demo ? Number(sample) : 0;
+      const amount = demo ? fromCents(demoAmountCents) : 0;
+      const pct = demo ? calcPctFromCents(demoAmountCents, monthlyBaseCents) : 0;
       const { paidCount } = renderExpenses(amount);
       renderHero(null, amount, pct, paidCount);
       renderIncome(null, amount);
@@ -1380,8 +1382,8 @@
     $('month-stage').textContent = stage;
     $('month-stage-sep').hidden = !stage;
 
-    const amount = demo ? (monthlyBase * Number(sample)) / 100 : getMonthAmount(m);
-    const pct = demo ? Number(sample) : getMonthPct(m);
+    const amount = demo ? fromCents(demoAmountCents) : getMonthAmount(m);
+    const pct = demo ? calcPctFromCents(demoAmountCents, monthlyBaseCents) : getMonthPct(m);
 
     const { paidCount } = renderExpenses(amount);
     renderHero(m, amount, pct, paidCount);

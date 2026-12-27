@@ -1058,10 +1058,36 @@ svg { display: block; }
   gap: 4px;
 }
 
-/* ---------- Income Sources Breakdown ---------- */
-.finance-grid {
-  align-items: start;
+/* ---------- Lower Bento Grid (Left 8-Step Ladder, Right Stacked Income + Impact) ---------- */
+.bento-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  gap: var(--gap);
+  align-items: stretch;
 }
+.bento-lower .expenses-card {
+  display: flex;
+  flex-direction: column;
+}
+.bento-lower .expense-list {
+  flex: 1;
+  justify-content: space-between;
+}
+.bento-right {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+.bento-right .income-card {
+  flex: none;
+}
+.bento-right .bento-impact {
+  flex: 1;
+  align-items: stretch;
+}
+
+/* ---------- Income Sources Breakdown ---------- */
 .income-card {
   display: flex;
   flex-direction: column;
@@ -1145,30 +1171,35 @@ svg { display: block; }
   display: flex;
   flex-direction: column;
 }
+.bento-impact .impact-card {
+  padding: 20px;
+}
 .impact-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .impact-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  min-width: 0;
 }
 .impact-title h2 {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 650;
+  white-space: nowrap;
 }
 .impact-count {
-  margin: 14px 0 18px;
+  margin: 12px 0 12px;
   display: flex;
   align-items: baseline;
   gap: 6px;
 }
 .impact-count b {
-  font-size: 36px;
+  font-size: 32px;
   font-weight: 700;
   letter-spacing: -0.035em;
   line-height: 1.1;
@@ -1214,6 +1245,10 @@ svg { display: block; }
   font-size: 13.5px;
 }
 .recent-list li:last-child { padding-bottom: 0; }
+.bento-impact .recent-list li {
+  font-size: 13px;
+  gap: 10px;
+}
 .recent-list time, .metric-list time {
   font-size: 12.5px;
   color: var(--text-3);
@@ -1269,14 +1304,14 @@ body.demo #btn-capture,
 body.demo .nav-dock,
 body.demo .daily,
 body.demo .health-section,
-body.demo .income-card,
-body.demo .impact-grid,
+body.demo .bento-right,
+body.demo .metric-list,
 body.demo .footer,
 body.demo .circuit-banner {
   display: none !important;
 }
 body.demo .spotlight,
-body.demo .finance-grid {
+body.demo .bento-lower {
   grid-template-columns: minmax(0, 1fr);
 }
 body.demo .mast {
@@ -1285,7 +1320,7 @@ body.demo .mast {
 
 body.capture-mode .no-capture { display: none !important; }
 body.capture-mode .spotlight,
-body.capture-mode .finance-grid { grid-template-columns: minmax(0, 1fr); }
+body.capture-mode .bento-lower { grid-template-columns: minmax(0, 1fr); }
 body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
 
 .exit-capture-btn {
@@ -1319,8 +1354,20 @@ body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
     width: 100%;
   }
   .g-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .spotlight, .finance-grid, .impact-grid {
+  .spotlight {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .bento-impact .impact-card {
+    padding: 18px;
+  }
+}
+
+@media (max-width: 980px) {
+  .bento-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bento-lower .expense-list {
+    justify-content: flex-start;
   }
 }
 

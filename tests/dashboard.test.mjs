@@ -768,3 +768,46 @@ test('P2-3 趋势图每个柱子具备含月份和完整数值的 ARIA 标签与
   const titles = groups.map(g => g.findAll(n => n.tagName === 'title')[0]?.textContent);
   assert.deepEqual(titles, ['2026年11月：¥123,456,789', '2026年12月：¥98,765,432']);
 });
+
+test('第3轮 P2-1：?demo=99.9999 复用整数分口径，不出现 ¥9,999.99 配 100% 与还差 ¥0.01', async () => {
+  const mounted = await mountDashboard({
+    ...sampleBase,
+    months: [{ month: '2026-12', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  }, { search: '?demo=99.9999', hostname: 'localhost' });
+  assert.equal(mounted.byId.get('cashflow-amount').textContent, '¥9,999.99');
+  assert.equal(mounted.byId.get('cashflow-pct').textContent, '99.9%');
+  assert.equal(mounted.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
+});
+
+test('第3轮 P2-2：异常账单金额降级为 0 时不占用下一项，全部无效时差额非负', async () => {
+  // 第一项异常降级为 0，第二项有效账单应成为 current 项
+  const mixed = await mountDashboard({
+    ...sampleBase,
+    goals: {
+      ...sampleBase.goals,
+      expenseItems: [
+        { id: 'bad', name: '异常账单', amount: { toString: null }, desc: '' },
+        { id: 'valid', name: '有效账单', amount: 1000, desc: '' }
+      ]
+    },
+    months: [{ month: '2026-12', cashflowAmount: 200, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const items = mixed.byId.get('expense-list').children;
+  assert.equal(items[0].classList.contains('current'), false);
+  assert.doesNotMatch(items[0].textContent, /还差 ¥0/);
+  assert.equal(items[1].classList.contains('current'), true);
+  assert.match(items[1].textContent, /还差 ¥800/);
+
+  // 全部账单无效时回退 monthlyBaseTarget，差额不得为负数
+  const allBad = await mountDashboard({
+    ...sampleBase,
+    goals: {
+      ...sampleBase.goals,
+      monthlyBaseTarget: 10000,
+      expenseItems: [{ id: 'bad', name: '异常账单', amount: { toString: null }, desc: '' }]
+    },
+    months: [{ month: '2026-12', cashflowAmount: 500, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  assert.equal(allBad.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥9,500');
+  assert.doesNotMatch(allBad.byId.get('next-goal').textContent, /-/);
+});
