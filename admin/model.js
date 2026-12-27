@@ -60,8 +60,8 @@ export function validate(row) {
     if (row.hours != null) numeric(row.hours, 24, 100);
     if (row.kcal != null) numeric(row.kcal, 50000);
     if (row.weight != null) {
-      numeric(row.weight, 300, 10);
-      check(row.weight >= 20, '体重需在 20 至 300 kg 之间');
+      check(Number.isFinite(row.weight) && Math.round(row.weight * 10) / 10 === row.weight, '体重最多保留一位小数');
+      check(row.weight >= 20 && row.weight <= 300, '体重需在 20 至 300 kg 之间');
     }
     if (row.family != null) check(weekend(date) && typeof row.family === 'boolean', '周末才能记录陪娃');
   }

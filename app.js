@@ -420,9 +420,9 @@
 
     const weight = m.weight || { latest: null, average: null, change: null, changeFrom: null, days: 0 };
     const hasWeight = typeof weight.latest === 'number' && Number.isFinite(weight.latest);
+    const weightDays = Number.isInteger(weight.days) && weight.days >= 1 ? weight.days : 1;
     const weightCode = hasWeight ? 'tracked' : 'pending';
-    const weightTag = hasWeight ? `已记录 ${weight.days || 1} 天` : '待记录';
-    const weightValue = hasWeight ? `${weight.latest.toFixed(1)}<span> kg</span>` : '--<span> kg</span>';
+    const weightTag = hasWeight ? `已记录 ${weightDays} 天` : '待记录';
     const weightDetails = hasWeight
       ? [
           typeof weight.average === 'number' && Number.isFinite(weight.average) ? `月均 ${weight.average.toFixed(1)} kg` : '',
@@ -455,20 +455,30 @@
         `;
       })
       .join('');
-    const weightCard = `
-      <div class="sla-card sla-${weightCode}">
-        <div class="sla-head">
-          <span class="sla-title">
-            <i class="sla-dot ${weightCode}"></i>
-            本月体重
-          </span>
-          <span class="sla-tag ${weightCode}">${weightTag}</span>
-        </div>
-        <div class="sla-value">${weightValue}</div>
-        <div class="sla-rule">${weightDetails}</div>
-      </div>
-    `;
-    $('sla-grid').innerHTML = slaCards + weightCard;
+    const weightCard = document.createElement('div');
+    weightCard.className = `sla-card sla-${weightCode}`;
+    const weightHead = document.createElement('div');
+    weightHead.className = 'sla-head';
+    const weightTitle = document.createElement('span');
+    weightTitle.className = 'sla-title';
+    const weightDot = document.createElement('i');
+    weightDot.className = `sla-dot ${weightCode}`;
+    weightTitle.append(weightDot, '本月体重');
+    const weightTagEl = document.createElement('span');
+    weightTagEl.className = `sla-tag ${weightCode}`;
+    weightTagEl.textContent = weightTag;
+    weightHead.append(weightTitle, weightTagEl);
+    const weightValueEl = document.createElement('div');
+    weightValueEl.className = 'sla-value';
+    const weightUnitEl = document.createElement('span');
+    weightUnitEl.textContent = ' kg';
+    weightValueEl.append(hasWeight ? weight.latest.toFixed(1) : '--', weightUnitEl);
+    const weightRuleEl = document.createElement('div');
+    weightRuleEl.className = 'sla-rule';
+    weightRuleEl.textContent = weightDetails;
+    weightCard.append(weightHead, weightValueEl, weightRuleEl);
+    $('sla-grid').innerHTML = slaCards;
+    $('sla-grid').append(weightCard);
 
     const banner = $('circuit-banner');
     if (failedItems.length > 0) {

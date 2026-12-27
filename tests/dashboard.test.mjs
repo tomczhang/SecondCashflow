@@ -40,18 +40,21 @@ test('达标按天计数，区分空白与零，拒绝工作日陪娃和重复�
   assert.equal(upsert([records[0]], records[0]).length, 1);
 });
 
-test('体重字段校验：范围、一位小数、仅填体重与空记录拦截', () => {
+test('体重字段校验：范围、严格一位小数、仅填体重与空记录拦截', () => {
   assert.equal(upsert([], health('2026-12-20', null, null, null, 20)).length, 1);
   assert.equal(upsert([], health('2026-12-20', null, null, null, 300)).length, 1);
   assert.equal(upsert([], health('2026-12-20', null, null, null, 72.5)).length, 1);
   assert.throws(() => upsert([], health('2026-12-20', null, null, null, null)), /至少填写一项/);
   assert.throws(() => upsert([], health('2026-12-20', null, null, null, 19.9)), /20 至 300/);
   assert.throws(() => upsert([], health('2026-12-20', null, null, null, 0)), /20 至 300/);
-  assert.throws(() => upsert([], health('2026-12-20', null, null, null, -5)), /数值/);
-  assert.throws(() => upsert([], health('2026-12-20', null, null, null, 300.1)), /数值/);
-  assert.throws(() => upsert([], health('2026-12-20', null, null, null, 72.55)), /数值/);
-  assert.throws(() => upsert([], health('2026-12-20', null, null, null, NaN)), /数值/);
-  assert.throws(() => upsert([], health('2026-12-20', null, null, null, '72.5')), /数值/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, -5)), /20 至 300/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, 300.1)), /20 至 300/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, 72.55)), /一位小数/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, 72.5000001)), /一位小数/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, 72.4999999)), /一位小数/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, 299.9999999)), /一位小数/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, NaN)), /一位小数/);
+  assert.throws(() => upsert([], health('2026-12-20', null, null, null, '72.5')), /一位小数/);
 });
 
 test('体重月度汇总：空值、单条、多条、小数精度与跨月变化', async () => {
@@ -70,7 +73,7 @@ test('体重月度汇总：空值、单条、多条、小数精度与跨月变�
   });
   assert.deepEqual(single.months[0].sla.map(x => x.actual), [null, null, null]);
 
-  // 多月、多条、跨月断档、同日去重、小数精度与未来日期过滤
+  // 多月、多条、跨空月断档、同日去重、小数精度与未来日期过滤
   const multi = await progress([
     health('2026-12-20', 7.5, 650, true, 71.8),
     health('2026-12-05', null, null, null, 72.3),
@@ -84,8 +87,25 @@ test('体重月度汇总：空值、单条、多条、小数精度与跨月变�
   assert.deepEqual(multi.months.map(m => [m.month, m.weight]), [
     ['2026-12', { latest: 71.8, average: 72.1, change: -0.5, changeFrom: 'monthStart', days: 2 }],
     ['2027-01', { latest: null, average: null, change: null, changeFrom: null, days: 0 }],
-    ['2027-02', { latest: 60, average: 67.5, change: -11.8, changeFrom: 'prevMonth', days: 3 }],
+    ['2027-02', { latest: 60, average: 67.5, change: -11.5, changeFrom: 'monthStart', days: 3 }],
     ['2027-03', { latest: 71, average: 71, change: 11, changeFrom: 'prevMonth', days: 1 }]
+  ]);
+
+  // 回归测试：跨空月断档不得沿用更早月份基准，空月后多条按月初算、单条隐藏变化值
+  const gap = await progress([
+    health('2026-12-15', null, null, null, 75.0),
+    health('2027-02-01', null, null, null, 70.0),
+    health('2027-02-20', null, null, null, 71.0),
+    health('2027-04-10', null, null, null, 70.5),
+    health('2027-05-05', null, null, null, 70.0)
+  ], { today: '2027-05-10' });
+  assert.deepEqual(gap.months.map(m => [m.month, m.weight]), [
+    ['2026-12', { latest: 75, average: 75, change: null, changeFrom: null, days: 1 }],
+    ['2027-01', { latest: null, average: null, change: null, changeFrom: null, days: 0 }],
+    ['2027-02', { latest: 71, average: 70.5, change: 1, changeFrom: 'monthStart', days: 2 }],
+    ['2027-03', { latest: null, average: null, change: null, changeFrom: null, days: 0 }],
+    ['2027-04', { latest: 70.5, average: 70.5, change: null, changeFrom: null, days: 1 }],
+    ['2027-05', { latest: 70, average: 70, change: -0.5, changeFrom: 'prevMonth', days: 1 }]
   ]);
 
   // 验证未来日期被忽略，且变化为 0 时为 +0（非 -0）
