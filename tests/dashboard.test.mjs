@@ -183,3 +183,631 @@ test('凭据只发往 GitHub，拒绝其他账号和公开仓库，写入时校�
   hidden = false;
   await assert.rejects(first.save([]), /私有/);
 });
+
+// Lightweight DOM harness to test public dashboard UI (app.js) in Node without external deps
+async function mountDashboard(progressData, {
+  prefersDark = false,
+  reducedMotion = false,
+  storedTheme = null,
+  disableStorage = false,
+  search = '',
+  hostname = 'localhost'
+} = {}) {
+  const vm = await import('node:vm');
+  const appCode = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+
+  class FakeClassList {
+    constructor(el) { this.el = el; this.set = new Set(); }
+    add(...cls) { cls.forEach(c => this.set.add(c)); }
+    remove(...cls) { cls.forEach(c => this.set.delete(c)); }
+    toggle(c, force) {
+      if (force === undefined) return this.set.has(c) ? (this.set.delete(c), false) : (this.set.add(c), true);
+      if (force) this.set.add(c); else this.set.delete(c);
+      return force;
+    }
+    contains(c) { return this.set.has(c); }
+  }
+
+  class FakeNode {
+    constructor(tag, ns = null) {
+      this.tagName = tag.toLowerCase();
+      this.namespaceURI = ns;
+      this.attrs = new Map();
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = new Map();
+      this.style = {};
+      this.dataset = {};
+      this.classList = new FakeClassList(this);
+      this.hidden = false;
+      this._text = '';
+      this.animateCalls = [];
+    }
+    set className(v) {
+      this.attrs.set('class', v);
+      this.classList.set = new Set(String(v).split(/\s+/).filter(Boolean));
+    }
+    get className() { return Array.from(this.classList.set).join(' '); }
+    set id(v) { this.attrs.set('id', v); }
+    get id() { return this.attrs.get('id') || ''; }
+    set textContent(v) {
+      this._text = String(v ?? '');
+      this.children = [];
+    }
+    get textContent() {
+      if (this.children.length === 0) return this._text;
+      return this.children.map(c => c.textContent).join('');
+    }
+    setAttribute(k, v) {
+      const s = String(v);
+      this.attrs.set(k, s);
+      if (k === 'class') this.className = s;
+      if (k.startsWith('data-')) this.dataset[k.slice(5)] = s;
+    }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    removeAttribute(k) { this.attrs.delete(k); }
+    append(...nodes) {
+      for (const n of nodes) {
+        const child = typeof n === 'string' ? Object.assign(new FakeNode('#text'), { _text: n }) : n;
+        child.parentNode = this;
+        this.children.push(child);
+      }
+    }
+    replaceChildren(...nodes) {
+      this.children = [];
+      this._text = '';
+      this.append(...nodes);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    dispatchEvent(type, ev = {}) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    click() { this.dispatchEvent('click', { target: this }); }
+    focus() {}
+    scrollIntoView() {}
+    contains(target) {
+      if (target === this) return true;
+      return this.children.some(c => c.contains?.(target));
+    }
+    animate(frames, opts) {
+      this.animateCalls.push({ frames, opts });
+      return { cancel() {} };
+    }
+    findAll(pred, acc = []) {
+      if (pred(this)) acc.push(this);
+      for (const c of this.children) c.findAll?.(pred, acc);
+      return acc;
+    }
+    querySelector(sel) {
+      if (sel === '[aria-pressed="true"]') return this.findAll(n => n.getAttribute('aria-pressed') === 'true')[0] || null;
+      return null;
+    }
+  }
+
+  const byId = new Map();
+  const makeId = (id, tag = 'div', extra = {}) => {
+    const node = new FakeNode(tag);
+    node.id = id;
+    Object.assign(node, extra);
+    byId.set(id, node);
+    return node;
+  };
+
+  [
+    'author', 'site-title', 'site-subtitle', 'privacy-note', 'updated-at', 'city',
+    'cashflow-formula', 'footer-tagline', 'hero-title', 'hero-card', 'hero-total', 'footer-links', 'demo-notice',
+    'month-picker', 'month-select', 'month-menu', 'month-count', 'current-month',
+    'month-stage', 'month-stage-sep', 'btn-capture', 'btn-exit-capture', 'btn-theme',
+    'theme-icon', 'circuit-banner', 'circuit-banner-text', 'cashflow-amount',
+    'cashflow-target', 'cashflow-pct', 'next-goal', 'active-channels', 'lit-bills',
+    'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-legend', 'trend-chart',
+    'health-period', 'sla-grid', 'expense-list', 'expense-head-status', 'expense-stack', 'expense-summary-text', 'cashflow-days',
+    'income-stack', 'channel-mix', 'total-posts', 'total-followers', 'followers-badge',
+    'oss-count', 'total-stars', 'recent-posts', 'recent-tools', 'post-list', 'tool-list'
+  ].forEach(id => makeId(id));
+  byId.get('trend-chart').clientWidth = 520;
+
+  const trendTabs = ['cashflow', 'followers', 'stars'].map((metric) => {
+    const b = new FakeNode('button');
+    b.dataset.metric = metric;
+    b.setAttribute('aria-pressed', String(metric === 'cashflow'));
+    return b;
+  });
+
+  const store = new Map();
+  if (storedTheme !== null) store.set('sc-theme', storedTheme);
+  const localStorage = disableStorage
+    ? {
+        getItem: () => { throw new Error('SecurityError'); },
+        setItem: () => { throw new Error('SecurityError'); }
+      }
+    : {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v))
+      };
+
+  const documentElement = new FakeNode('html');
+  const body = new FakeNode('body');
+  const document = {
+    documentElement,
+    body,
+    getElementById: (id) => byId.get(id) || null,
+    createElement: (tag) => new FakeNode(tag),
+    createElementNS: (ns, tag) => new FakeNode(tag, ns),
+    createTextNode: (t) => Object.assign(new FakeNode('#text'), { _text: String(t) }),
+    querySelectorAll: (sel) => (sel === '#trend-tabs button' ? trendTabs : []),
+    addEventListener: () => {}
+  };
+
+  const windowObj = {
+    matchMedia: (q) => ({
+      matches: q.includes('prefers-color-scheme: dark') ? prefersDark : q.includes('prefers-reduced-motion') ? reducedMotion : false,
+      addEventListener: () => {}
+    })
+  };
+
+  const sandbox = {
+    window: windowObj,
+    document,
+    localStorage,
+    location: { search, hostname, hash: '' },
+    URL,
+    URLSearchParams,
+    Intl,
+    fetch: async () => ({ ok: true, status: 200, json: async () => progressData })
+  };
+
+  vm.runInNewContext(appCode, sandbox);
+  await new Promise(r => setImmediate(r));
+  return { byId, documentElement, localStorage, trendTabs };
+}
+
+const sampleBase = {
+  meta: {
+    title: '汤姆喵 · 副业现金流进度仪表盘',
+    subtitle: '副标题',
+    author: '汤姆喵',
+    tagline: '小满即万全',
+    privacyNote: '隐私说明',
+    updatedAt: '2026-12-20',
+    links: { github: 'https://github.com/tomczhang/SecondCashflow' }
+  },
+  goals: {
+    currency: '¥',
+    city: '杭州',
+    monthlyBaseTarget: 10000,
+    cashflowTitle: '家庭刚性月开销覆盖进度',
+    cashflowFormula: '公式',
+    expenseItems: [
+      { id: 'utilities', name: '水电物业宽带话费', amount: 700, desc: '' },
+      { id: 'groceries', name: '全家买菜', amount: 9300, desc: '' }
+    ]
+  },
+  openSourceAssets: []
+};
+
+test('主题切换：默认跟随系统偏好，手动切换持久化到 localStorage', async () => {
+  const data = {
+    ...sampleBase,
+    months: [{
+      month: '2026-12', cashflowAmount: 0, channels: [],
+      impact: { posts: [], totalStars: 0, totalFollowers: 100 },
+      sla: [], weight: { latest: null, average: null, change: null, changeFrom: null, days: 0 }
+    }]
+  };
+
+  // 默认跟随系统深色偏好
+  const sysDark = await mountDashboard(data, { prefersDark: true });
+  assert.equal(sysDark.documentElement.dataset.theme, 'dark');
+  assert.equal(sysDark.localStorage.getItem('sc-theme'), null);
+
+  // 手动切换为浅色并持久化
+  sysDark.byId.get('btn-theme').click();
+  assert.equal(sysDark.documentElement.dataset.theme, 'light');
+  assert.equal(sysDark.localStorage.getItem('sc-theme'), 'light');
+
+  // 再次加载时 localStorage 优先于系统偏好
+  const persisted = await mountDashboard(data, { prefersDark: true, storedTheme: 'light' });
+  assert.equal(persisted.documentElement.dataset.theme, 'light');
+});
+
+test('健康小卡：单月数据不画折线，多月汇总才画折线；体重单条记录隐藏变化', async () => {
+  const singleMonthData = {
+    ...sampleBase,
+    months: [{
+      month: '2026-12',
+      cashflowAmount: 12000,
+      channels: [{ name: '平台激励', amount: 12000 }],
+      impact: { posts: [] },
+      sla: [
+        { key: 'sleep', name: '睡眠超过 7 小时', actual: 10, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+        { key: 'exercise', name: '消耗超过 600 千卡', actual: 8, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+        { key: 'family', name: '周末陪娃', actual: 2, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+      ],
+      weight: { latest: 72.4, average: 72.4, change: null, changeFrom: null, days: 1 }
+    }]
+  };
+
+  const single = await mountDashboard(singleMonthData, { reducedMotion: true });
+  // 单月不画任何迷你折线
+  const singleSparks = single.byId.get('sla-grid').findAll(n => n.classList.contains('metric-spark'));
+  assert.equal(singleSparks.length, 0);
+
+  // 体重单条记录隐藏变化量（只显示月均，不含 较月初 / 较上月）
+  const weightText = single.byId.get('sla-grid').children[3].textContent;
+  assert.match(weightText, /72\.4/);
+  assert.match(weightText, /月均 72\.4 kg/);
+  assert.doesNotMatch(weightText, /较月初|较上月/);
+
+  // 覆盖率 >= 100% 时环封顶 100，文字显示实际值 120%，且减少动态效果时不触发动画
+  assert.equal(single.byId.get('ring-progress').getAttribute('stroke-dasharray'), '100 100');
+  assert.equal(single.byId.get('cashflow-pct').textContent, '120%');
+  assert.equal(single.byId.get('ring-progress').animateCalls.length, 0);
+
+  // 无粉丝与 Star 公开汇总数据时隐藏后两项趋势切换
+  assert.equal(single.trendTabs[0].hidden, false);
+  assert.equal(single.trendTabs[1].hidden, true);
+  assert.equal(single.trendTabs[2].hidden, true);
+
+  // 多月数据：仅基于公开月度汇总绘制折线，且展示较上月变化
+  const multiMonthData = {
+    ...sampleBase,
+    months: [
+      singleMonthData.months[0],
+      {
+        month: '2027-01',
+        cashflowAmount: 5000,
+        channels: [{ name: '平台激励', amount: 5000 }],
+        impact: { posts: [], totalFollowers: 15000, totalStars: 12 },
+        sla: [
+          { key: 'sleep', name: '睡眠超过 7 小时', actual: 20, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+          { key: 'exercise', name: '消耗超过 600 千卡', actual: 18, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+          { key: 'family', name: '周末陪娃', actual: 4, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+        ],
+        weight: { latest: 71.8, average: 72.0, change: -0.6, changeFrom: 'prevMonth', days: 3 }
+      }
+    ]
+  };
+
+  const multi = await mountDashboard(multiMonthData);
+  const multiSparks = multi.byId.get('sla-grid').findAll(n => n.classList.contains('metric-spark'));
+  assert.equal(multiSparks.length, 4);
+  const multiWeightText = multi.byId.get('sla-grid').children[3].textContent;
+  assert.match(multiWeightText, /较上月 -0\.6 kg/);
+  assert.equal(multi.trendTabs[1].hidden, false);
+  assert.equal(multi.trendTabs[2].hidden, false);
+});
+
+test('P1-1 缺失历史 Star/粉丝保留 null 语义不画柱子，真正 0 照常绘制', async () => {
+  const gapData = {
+    ...sampleBase,
+    months: [
+      { month: '2026-10', cashflowAmount: 0, channels: [], impact: { posts: [], totalStars: 0, totalFollowers: 100 }, sla: [], weight: {} },
+      { month: '2026-11', cashflowAmount: 1000, channels: [], impact: { posts: [], totalStars: null, totalFollowers: null }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 2000, channels: [], impact: { posts: [], totalStars: 15, totalFollowers: 200 }, sla: [], weight: {} }
+    ]
+  };
+  const mounted = await mountDashboard(gapData);
+  mounted.trendTabs[2].click(); // switch to Star
+  const svg = mounted.byId.get('trend-chart').children[0];
+  const rects = svg.findAll(n => n.tagName === 'rect');
+  assert.equal(rects.length, 2); // only 2026-10 (0) and 2026-12 (15); 2026-11 (null) has no rect
+  const texts = svg.findAll(n => n.tagName === 'text').map(n => n.textContent);
+  assert.ok(texts.includes('—'));
+  assert.ok(texts.includes('0'));
+  assert.ok(texts.includes('15'));
+});
+
+test('P1-2 与 P1-3 目标图例独立于图表外，大额数值自适应布局、缩写与防重叠', async () => {
+  const largeData = {
+    ...sampleBase,
+    months: [
+      { month: '2026-11', cashflowAmount: 123456789, channels: [{ name: '平台激励', amount: 123456789 }], impact: { posts: [] }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 123456789, channels: [{ name: '平台激励', amount: 123456789 }], impact: { posts: [] }, sla: [], weight: {} }
+    ]
+  };
+  const mounted = await mountDashboard(largeData);
+  assert.equal(mounted.byId.get('hero-card').classList.contains('hero-wide'), true);
+  assert.equal(mounted.byId.get('cashflow-pct').classList.contains('pct-xs'), true);
+  assert.equal(mounted.byId.get('trend-legend').hidden, false);
+  assert.match(mounted.byId.get('trend-legend').textContent, /目标 ¥10,000/);
+
+  const svg = mounted.byId.get('trend-chart').children[0];
+  const texts = svg.findAll(n => n.tagName === 'text').map(n => n.textContent);
+  assert.ok(!texts.some(t => t.includes('目标')), '目标说明不应直接画在柱状图内部');
+  assert.ok(texts.some(t => t.includes('亿')), '超过一亿应缩写为亿');
+  // 纵轴刻度使用 1/2/2.5/5 × 10^n 好看的整数步长（如 ¥5,000万 / ¥1亿 / ¥1.5亿），不出现 ¥7098.8万
+  assert.ok(texts.includes('¥5,000万'), `纵轴应包含整洁刻度 ¥5,000万，实际: ${texts.join(', ')}`);
+  assert.ok(texts.includes('¥1亿'), `纵轴应包含整洁刻度 ¥1亿，实际: ${texts.join(', ')}`);
+  assert.ok(texts.includes('¥1.5亿'), `纵轴应包含整洁刻度 ¥1.5亿，实际: ${texts.join(', ')}`);
+  const titles = svg.findAll(n => n.tagName === 'title').map(n => n.textContent);
+  assert.ok(titles.some(t => t.includes('¥123,456,789')), '完整数值应保留在 title 中');
+});
+
+test('P1-4 异常 JSON 结构归一化：缺字段、空 months、负数/超 100% 渠道、非法健康值均不中断', async () => {
+  // 空 months 明确展示空状态
+  const emptyMonths = await mountDashboard({ meta: {}, goals: {}, months: [] });
+  assert.equal(emptyMonths.byId.get('current-month').textContent, '暂无月份');
+  assert.match(emptyMonths.byId.get('next-goal').textContent, /暂无/);
+  assert.match(emptyMonths.byId.get('trend-chart').textContent, /暂无/);
+  assert.match(emptyMonths.byId.get('sla-grid').textContent, /暂无/);
+
+  // 缺 openSourceAssets / meta.title，channels 含 null/负数/超 100%，sla 含非法字符串
+  const malformed = await mountDashboard({
+    meta: { author: '测试' },
+    goals: { expenseItems: [{ id: 'utilities', name: '水电', amount: 700 }] },
+    months: [{
+      month: '2026-12',
+      cashflowAmount: 699,
+      channels: [null, { name: '负渠道', amount: -500 }, { name: '超百渠道', pct: 180 }],
+      impact: { posts: [{ name: '危险链接', url: 'javascript:alert(1)' }] },
+      sla: [{ key: 'sleep', name: '睡眠超过 7 小时', actual: 'not-a-number', target: 25, unit: '天' }],
+      weight: { latest: 'bad', average: 'bad', change: 'bad', days: -1 }
+    }]
+  });
+
+  // P2-5: 未点亮账单（699/700）向下取整最高显示 99%，状态写「还差 ¥1」，仅正在推进项带细进度条
+  const expenseList = malformed.byId.get('expense-list');
+  const expenseText = expenseList.textContent;
+  assert.match(expenseText, /还差 ¥1/);
+  assert.match(expenseText, /已覆盖 ¥699（99%）/);
+  const currBars = expenseList.findAll(n => n.classList.contains('expense-curr-bar'));
+  assert.equal(currBars.length, 1);
+  assert.equal(currBars[0].getAttribute('aria-valuenow'), '99');
+  assert.equal(malformed.byId.get('expense-summary-text').textContent, '已覆盖 ¥699 / ¥700');
+  const bar = malformed.byId.get('expense-stack');
+  assert.equal(bar.getAttribute('role'), 'progressbar');
+  assert.equal(bar.getAttribute('aria-valuenow'), '699');
+  assert.equal(bar.getAttribute('aria-valuemax'), '700');
+  const fills = bar.findAll(n => n.classList.contains('expense-progress-fill'));
+  assert.equal(fills.length, 1);
+  assert.ok(parseFloat(fills[0].style.width) > 99 && parseFloat(fills[0].style.width) < 100);
+
+  // 负渠道钳制为 ¥0，超 100% 渠道钳制为 100%
+  const channelText = malformed.byId.get('channel-mix').textContent;
+  assert.match(channelText, /负渠道¥0/);
+  assert.match(channelText, /超百渠道100%/);
+
+  // 非法健康值显示待记录，无 NaN
+  const healthText = malformed.byId.get('sla-grid').textContent;
+  assert.match(healthText, /待记录/);
+  assert.doesNotMatch(healthText, /NaN/);
+
+  // P2-8: 非 https 链接降级为纯文本（无 <a>）
+  const recentPostLinks = malformed.byId.get('recent-posts').findAll(n => n.tagName === 'a');
+  assert.equal(recentPostLinks.length, 0);
+  assert.match(malformed.byId.get('recent-posts').textContent, /危险链接/);
+});
+
+test('P2-10 禁用 localStorage 时不中断初始化，跟随系统主题并在内存中切换', async () => {
+  const data = {
+    ...sampleBase,
+    months: [{ month: '2026-12', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  };
+  const mounted = await mountDashboard(data, { prefersDark: true, disableStorage: true });
+  assert.equal(mounted.documentElement.dataset.theme, 'dark');
+  mounted.byId.get('btn-theme').click();
+  assert.equal(mounted.documentElement.dataset.theme, 'light');
+});
+
+test('账单阶梯连续进度条：填充比例、动态分界刻度位置与超 100% 封顶', async () => {
+  const customExpenses = [
+    { id: 'a', name: '账单A', amount: 1000, desc: '' },
+    { id: 'b', name: '账单B', amount: 3000, desc: '' },
+    { id: 'c', name: '账单C', amount: 6000, desc: '' }
+  ];
+
+  // 45% 进度：10% 刻度已填充（is-filled），40% 刻度已填充（is-filled）
+  const partial = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: customExpenses },
+    months: [{ month: '2026-12', cashflowAmount: 4500, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const bar = partial.byId.get('expense-stack');
+  const fill = bar.findAll(n => n.classList.contains('expense-progress-fill'))[0];
+  assert.equal(fill.style.width, '45%');
+  assert.equal(bar.getAttribute('aria-valuenow'), '4500');
+  assert.equal(bar.getAttribute('aria-valuemax'), '10000');
+  assert.match(bar.getAttribute('aria-label'), /已覆盖 ¥4,500，共 ¥10,000，已点亮 2\/3 项/);
+
+  const ticks = bar.findAll(n => n.classList.contains('expense-tick'));
+  assert.equal(ticks.length, 2);
+  assert.equal(ticks[0].style.left, '10%');
+  assert.equal(ticks[0].classList.contains('is-filled'), true);
+  assert.equal(ticks[1].style.left, '40%');
+  assert.equal(ticks[1].classList.contains('is-filled'), true);
+
+  // 20% 进度：仅 10% 刻度为 is-filled，40% 刻度未填充
+  const low = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: customExpenses },
+    months: [{ month: '2026-12', cashflowAmount: 2000, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const lowTicks = low.byId.get('expense-stack').findAll(n => n.classList.contains('expense-tick'));
+  assert.equal(lowTicks[0].classList.contains('is-filled'), true);
+  assert.equal(lowTicks[1].classList.contains('is-filled'), false);
+
+  // 超过 100%（¥15,000）时进度条封顶 100%，aria-valuenow 封顶 10000
+  const over = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: customExpenses },
+    months: [{ month: '2026-12', cashflowAmount: 15000, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const overBar = over.byId.get('expense-stack');
+  const overFill = overBar.findAll(n => n.classList.contains('expense-progress-fill'))[0];
+  assert.equal(overFill.style.width, '100%');
+  assert.equal(overBar.getAttribute('aria-valuenow'), '10000');
+});
+
+test('P1-1 整数分口径：9999.99 与 699.99 不因四舍五入显示已覆盖或还差 ¥0', async () => {
+  const full8 = [
+    { id: 'utilities', name: '水电物业宽带话费', amount: 700, desc: '' },
+    { id: 'groceries', name: '全家买菜', amount: 2400, desc: '' },
+    { id: 'daily', name: '商超日用', amount: 800, desc: '' },
+    { id: 'commute', name: '养车通勤', amount: 1000, desc: '' },
+    { id: 'child', name: '娃的生活费学费', amount: 600, desc: '' },
+    { id: 'medical', name: '日常医疗', amount: 500, desc: '' },
+    { id: 'social_security', name: '社保', amount: 1400, desc: '' },
+    { id: 'insurance', name: '商业保险', amount: 2600, desc: '' }
+  ];
+
+  // 9999.99 / 10000：保留分、覆盖率 99.9%、仅点亮 7/8、商业保险还差 ¥0.01
+  const almostAll = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: full8 },
+    months: [{ month: '2026-12', cashflowAmount: 9999.99, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  assert.equal(almostAll.byId.get('cashflow-amount').textContent, '¥9,999.99');
+  assert.equal(almostAll.byId.get('cashflow-pct').textContent, '99.9%');
+  assert.equal(almostAll.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
+  assert.equal(almostAll.byId.get('lit-bills').textContent, '7/8');
+  assert.equal(almostAll.byId.get('expense-summary-text').textContent, '已覆盖 ¥9,999.99 / ¥10,000');
+  assert.equal(almostAll.byId.get('expense-stack').getAttribute('aria-valuenow'), '9999.99');
+  const lastBillText = almostAll.byId.get('expense-list').children[7].textContent;
+  assert.match(lastBillText, /还差 ¥0\.01/);
+  assert.doesNotMatch(lastBillText, /还差 ¥0(?!\.)/);
+
+  // 699.99 / 700：第一项未点亮，显示还差 ¥0.01 与 99%
+  const almostFirst = await mountDashboard({
+    ...sampleBase,
+    goals: { ...sampleBase.goals, expenseItems: full8 },
+    months: [{ month: '2026-12', cashflowAmount: 699.99, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  assert.equal(almostFirst.byId.get('lit-bills').textContent, '0/8');
+  const firstBill = almostFirst.byId.get('expense-list').children[0];
+  assert.match(firstBill.textContent, /还差 ¥0\.01/);
+  const firstBar = firstBill.findAll(n => n.classList.contains('expense-curr-bar'))[0];
+  assert.equal(firstBar.getAttribute('aria-valuenow'), '99');
+});
+
+test('P1-2 异常金额对象（{toString: null}）不抛 TypeError，页面正常降级渲染', async () => {
+  const hostile = await mountDashboard({
+    ...sampleBase,
+    goals: {
+      ...sampleBase.goals,
+      monthlyBaseTarget: { toString: null },
+      expenseItems: [
+        { id: 'bad', name: '异常项', amount: { toString: null }, desc: '' },
+        { id: 'good', name: '正常项', amount: 1000, desc: '' }
+      ]
+    },
+    months: [{
+      month: '2026-12',
+      cashflowAmount: { toString: null },
+      channels: [{ name: '渠道', amount: { toString: null } }],
+      impact: { posts: [], totalStars: { toString: null } },
+      sla: [],
+      weight: {}
+    }]
+  });
+  assert.equal(hostile.byId.get('cashflow-amount').textContent, '¥0');
+  assert.equal(hostile.byId.get('cashflow-target').textContent, '¥1,000');
+  assert.equal(hostile.byId.get('expense-list').children.length, 2);
+});
+
+test('P2-1 小值计数指标（Star 最大值为 6）纵轴刻度严格等距整数', async () => {
+  const starSmall = await mountDashboard({
+    ...sampleBase,
+    months: [
+      { month: '2026-11', cashflowAmount: 0, channels: [], impact: { posts: [], totalStars: 2 }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 0, channels: [], impact: { posts: [], totalStars: 6 }, sla: [], weight: {} }
+    ]
+  });
+  starSmall.trendTabs[2].click(); // switch to Star
+  const svg = starSmall.byId.get('trend-chart').children[0];
+  const tickTexts = svg.children
+    .filter(n => n.tagName === 'text' && n.getAttribute('text-anchor') === 'end')
+    .map(n => Number(n.textContent));
+  assert.ok(tickTexts.length >= 3);
+  assert.equal(tickTexts[0], 0);
+  const step = tickTexts[1] - tickTexts[0];
+  assert.ok(Number.isInteger(step) && step >= 1);
+  for (let i = 1; i < tickTexts.length; i++) {
+    assert.equal(tickTexts[i] - tickTexts[i - 1], step, `刻度应严格等距: ${tickTexts.join(',')}`);
+  }
+});
+
+test('P2-2 账单百分比整数分计算无 IEEE-754 浮点误差（203/399/406 ÷ 700）', async () => {
+  const cases = [
+    [203, '29'],
+    [399, '57'],
+    [406, '58']
+  ];
+  for (const [amt, expectedPct] of cases) {
+    const m = await mountDashboard({
+      ...sampleBase,
+      goals: {
+        ...sampleBase.goals,
+        expenseItems: [{ id: 'utilities', name: '水电', amount: 700, desc: '' }]
+      },
+      months: [{ month: '2026-12', cashflowAmount: amt, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+    });
+    const currBar = m.byId.get('expense-list').findAll(n => n.classList.contains('expense-curr-bar'))[0];
+    assert.equal(currBar.getAttribute('aria-valuenow'), expectedPct, `${amt}/700 应为 ${expectedPct}%`);
+  }
+});
+
+test('P2-3 趋势图每个柱子具备含月份和完整数值的 ARIA 标签与 title', async () => {
+  const mounted = await mountDashboard({
+    ...sampleBase,
+    months: [
+      { month: '2026-11', cashflowAmount: 123456789, channels: [], impact: { posts: [] }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 98765432, channels: [], impact: { posts: [] }, sla: [], weight: {} }
+    ]
+  });
+  const svg = mounted.byId.get('trend-chart').children[0];
+  const groups = svg.findAll(n => n.tagName === 'g');
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].getAttribute('role'), 'img');
+  assert.equal(groups[0].getAttribute('aria-label'), '2026年11月：¥123,456,789');
+  assert.equal(groups[1].getAttribute('role'), 'img');
+  assert.equal(groups[1].getAttribute('aria-label'), '2026年12月：¥98,765,432');
+  const titles = groups.map(g => g.findAll(n => n.tagName === 'title')[0]?.textContent);
+  assert.deepEqual(titles, ['2026年11月：¥123,456,789', '2026年12月：¥98,765,432']);
+});
+
+test('第3轮 P2-1：?demo=99.9999 复用整数分口径，不出现 ¥9,999.99 配 100% 与还差 ¥0.01', async () => {
+  const mounted = await mountDashboard({
+    ...sampleBase,
+    months: [{ month: '2026-12', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  }, { search: '?demo=99.9999', hostname: 'localhost' });
+  assert.equal(mounted.byId.get('cashflow-amount').textContent, '¥9,999.99');
+  assert.equal(mounted.byId.get('cashflow-pct').textContent, '99.9%');
+  assert.equal(mounted.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
+});
+
+test('第3轮 P2-2：异常账单金额降级为 0 时不占用下一项，全部无效时差额非负', async () => {
+  // 第一项异常降级为 0，第二项有效账单应成为 current 项
+  const mixed = await mountDashboard({
+    ...sampleBase,
+    goals: {
+      ...sampleBase.goals,
+      expenseItems: [
+        { id: 'bad', name: '异常账单', amount: { toString: null }, desc: '' },
+        { id: 'valid', name: '有效账单', amount: 1000, desc: '' }
+      ]
+    },
+    months: [{ month: '2026-12', cashflowAmount: 200, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  const items = mixed.byId.get('expense-list').children;
+  assert.equal(items[0].classList.contains('current'), false);
+  assert.doesNotMatch(items[0].textContent, /还差 ¥0/);
+  assert.equal(items[1].classList.contains('current'), true);
+  assert.match(items[1].textContent, /还差 ¥800/);
+
+  // 全部账单无效时回退 monthlyBaseTarget，差额不得为负数
+  const allBad = await mountDashboard({
+    ...sampleBase,
+    goals: {
+      ...sampleBase.goals,
+      monthlyBaseTarget: 10000,
+      expenseItems: [{ id: 'bad', name: '异常账单', amount: { toString: null }, desc: '' }]
+    },
+    months: [{ month: '2026-12', cashflowAmount: 500, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  });
+  assert.equal(allBad.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥9,500');
+  assert.doesNotMatch(allBad.byId.get('next-goal').textContent, /-/);
+});

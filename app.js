@@ -1,72 +1,388 @@
 (async function () {
   const $ = (id) => document.getElementById(id);
+  const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  const setTheme = (dark) => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    $('theme-icon').setAttribute('href', dark ? 'icons.svg#sun' : 'icons.svg#moon');
-    $('btn-theme').setAttribute('aria-label', dark ? '切换浅色主题' : '切换深色主题');
+  const el = (tag, attrs = {}, children = []) => {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null) continue;
+      if (k === 'className') node.className = v;
+      else if (k === 'textContent') node.textContent = v;
+      else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
+      else node.setAttribute(k, String(v));
+    }
+    for (const child of children) {
+      if (child === undefined || child === null || child === false) continue;
+      node.append(typeof child === 'string' ? document.createTextNode(child) : child);
+    }
+    return node;
   };
-  setTheme(localStorage.getItem('sc-theme') === 'dark');
-  $('btn-theme').addEventListener('click', () => {
-    setTheme(document.documentElement.dataset.theme !== 'dark');
-    localStorage.setItem('sc-theme', document.documentElement.dataset.theme);
+
+  const svgEl = (tag, attrs = {}, children = []) => {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null) continue;
+      if (k === 'textContent') node.textContent = v;
+      else node.setAttribute(k, String(v));
+    }
+    for (const child of children) {
+      if (child === undefined || child === null || child === false) continue;
+      node.append(child);
+    }
+    return node;
+  };
+
+  const useIcon = (symbolId, cls = '') =>
+    svgEl('svg', { class: cls || undefined, 'aria-hidden': 'true' }, [
+      svgEl('use', { href: `icons.svg#${symbolId}` })
+    ]);
+
+  const safeHttpsUrl = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === 'https:' ? parsed.href : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const finiteNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const parseNumericField = (v) => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'string' && v.trim() !== '') {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    }
+    return null;
+  };
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const toCents = (v) => Math.round((finiteNum(v) ?? 0) * 100);
+  const fromCents = (c) => c / 100;
+
+  // Theme management: default follows prefers-color-scheme, manual toggle persists safely
+  let memoryTheme = null;
+  const readStoredTheme = () => {
+    try {
+      const v = localStorage.getItem('sc-theme');
+      return v === 'dark' || v === 'light' ? v : memoryTheme;
+    } catch {
+      return memoryTheme;
+    }
+  };
+  const writeStoredTheme = (mode) => {
+    memoryTheme = mode;
+    try {
+      localStorage.setItem('sc-theme', mode);
+    } catch {
+      // Storage disabled or blocked; fall back to in-memory preference.
+    }
+  };
+
+  const colorSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
+  const applyTheme = (dark) => {
+    const mode = dark ? 'dark' : 'light';
+    document.documentElement.dataset.theme = mode;
+    const icon = $('theme-icon');
+    if (icon) icon.setAttribute('href', dark ? 'icons.svg#sun' : 'icons.svg#moon');
+    const btn = $('btn-theme');
+    if (btn) {
+      btn.setAttribute('aria-label', dark ? '切换浅色主题' : '切换深色主题');
+      btn.setAttribute('aria-pressed', String(dark));
+    }
+  };
+
+  const savedTheme = readStoredTheme();
+  const initialDark = savedTheme === 'dark' ? true : savedTheme === 'light' ? false : colorSchemeMedia.matches;
+  applyTheme(initialDark);
+
+  colorSchemeMedia.addEventListener?.('change', (e) => {
+    const stored = readStoredTheme();
+    if (stored !== 'dark' && stored !== 'light') {
+      applyTheme(e.matches);
+    }
+  });
+
+  $('btn-theme')?.addEventListener('click', () => {
+    const nextDark = document.documentElement.dataset.theme !== 'dark';
+    applyTheme(nextDark);
+    writeStoredTheme(nextDark ? 'dark' : 'light');
+  });
+
+  // Top nav pill active state
+  const navLinks = Array.from(document.querySelectorAll('.nav-dock a'));
+  navLinks.forEach((link) => {
+    link.addEventListener('click', () => {
+      navLinks.forEach((item) => {
+        if (item === link) item.setAttribute('aria-current', 'true');
+        else item.removeAttribute('aria-current');
+      });
+    });
   });
 
   // Video capture mode toggle
   const setCaptureMode = (on) => {
     document.body.classList.toggle('capture-mode', on);
-    $('btn-exit-capture').classList.toggle('hidden', !on);
+    $('btn-exit-capture')?.classList.toggle('hidden', !on);
   };
-  $('btn-capture').addEventListener('click', () => setCaptureMode(true));
-  $('btn-exit-capture').addEventListener('click', () => setCaptureMode(false));
+  $('btn-capture')?.addEventListener('click', () => setCaptureMode(true));
+  $('btn-exit-capture')?.addEventListener('click', () => setCaptureMode(false));
+
+  // Normalize public progress JSON so malformed or partial fields never crash rendering
+  function normalizeData(raw) {
+    const root = raw && typeof raw === 'object' ? raw : {};
+    const rawMeta = root.meta && typeof root.meta === 'object' ? root.meta : {};
+    const rawLinks = rawMeta.links && typeof rawMeta.links === 'object' ? rawMeta.links : {};
+    const meta = {
+      author: typeof rawMeta.author === 'string' && rawMeta.author.trim() ? rawMeta.author : '汤姆喵',
+      title: typeof rawMeta.title === 'string' ? rawMeta.title : '',
+      subtitle: typeof rawMeta.subtitle === 'string' ? rawMeta.subtitle : '',
+      tagline: typeof rawMeta.tagline === 'string' ? rawMeta.tagline : '',
+      privacyNote: typeof rawMeta.privacyNote === 'string' ? rawMeta.privacyNote : '',
+      updatedAt: typeof rawMeta.updatedAt === 'string' ? rawMeta.updatedAt : '',
+      links: {
+        insureGuide: typeof rawLinks.insureGuide === 'string' ? rawLinks.insureGuide : '',
+        github: typeof rawLinks.github === 'string' ? rawLinks.github : ''
+      }
+    };
+
+    const rawGoals = root.goals && typeof root.goals === 'object' ? root.goals : {};
+    const expenseItems = (Array.isArray(rawGoals.expenseItems) ? rawGoals.expenseItems : [])
+      .filter((item) => item && typeof item === 'object')
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : `item-${idx}`,
+        name: typeof item.name === 'string' && item.name ? item.name : '未命名账单',
+        amount: Math.max(0, parseNumericField(item.amount) ?? 0),
+        desc: typeof item.desc === 'string' ? item.desc : ''
+      }));
+
+    const parsedBaseTarget = parseNumericField(rawGoals.monthlyBaseTarget);
+    const goals = {
+      currency: typeof rawGoals.currency === 'string' && rawGoals.currency ? rawGoals.currency : '¥',
+      city: typeof rawGoals.city === 'string' ? rawGoals.city : '',
+      monthlyBaseTarget: parsedBaseTarget !== null && parsedBaseTarget > 0
+        ? parsedBaseTarget
+        : 10000,
+      cashflowTitle: typeof rawGoals.cashflowTitle === 'string' && rawGoals.cashflowTitle
+        ? rawGoals.cashflowTitle
+        : '家庭刚性月开销覆盖进度',
+      cashflowFormula: typeof rawGoals.cashflowFormula === 'string' ? rawGoals.cashflowFormula : '',
+      expenseItems
+    };
+
+    const openSourceAssets = (Array.isArray(root.openSourceAssets) ? root.openSourceAssets : [])
+      .filter((tool) => tool && typeof tool === 'object')
+      .map((tool) => ({
+        name: typeof tool.name === 'string' ? tool.name : '未命名工具',
+        desc: typeof tool.desc === 'string' ? tool.desc : '',
+        status: typeof tool.status === 'string' ? tool.status : '',
+        url: typeof tool.url === 'string' ? tool.url : '',
+        repository: typeof tool.repository === 'string' ? tool.repository : '',
+        launchedAt: typeof tool.launchedAt === 'string' ? tool.launchedAt : ''
+      }));
+
+    const months = (Array.isArray(root.months) ? root.months : [])
+      .filter((m) => m && typeof m === 'object' && typeof m.month === 'string' && /^\d{4}-\d{2}$/.test(m.month))
+      .map((m) => {
+        const channels = (Array.isArray(m.channels) ? m.channels : [])
+          .filter((ch) => ch && typeof ch === 'object')
+          .map((ch) => {
+            const name = typeof ch.name === 'string' && ch.name ? ch.name : '未命名渠道';
+            const amt = finiteNum(ch.amount);
+            if (amt !== null) {
+              return { name, amount: Math.max(0, amt) };
+            }
+            const pct = finiteNum(ch.pct);
+            if (pct !== null) {
+              return { name, pct: clamp(pct, 0, 100) };
+            }
+            return { name, amount: 0 };
+          });
+
+        const rawImpact = m.impact && typeof m.impact === 'object' ? m.impact : {};
+        const posts = (Array.isArray(rawImpact.posts) ? rawImpact.posts : [])
+          .filter((p) => p && typeof p === 'object')
+          .map((p) => ({
+            name: typeof p.name === 'string' ? p.name : '未命名内容',
+            desc: typeof p.desc === 'string' ? p.desc : '',
+            url: typeof p.url === 'string' ? p.url : '',
+            publishedAt: typeof p.publishedAt === 'string' ? p.publishedAt : ''
+          }));
+
+        const followersVal = finiteNum(rawImpact.totalFollowers);
+        const starsVal = finiteNum(rawImpact.totalStars);
+
+        const sla = (Array.isArray(m.sla) ? m.sla : [])
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => {
+            const actualVal = finiteNum(item.actual);
+            const targetVal = finiteNum(item.target);
+            const warnVal = finiteNum(item.warnRatio);
+            const failVal = finiteNum(item.failRatio);
+            return {
+              key: typeof item.key === 'string' ? item.key : '',
+              name: typeof item.name === 'string' ? item.name : '健康指标',
+              actual: actualVal !== null && actualVal >= 0 ? actualVal : null,
+              target: targetVal !== null && targetVal >= 0 ? targetVal : 0,
+              unit: typeof item.unit === 'string' && item.unit ? item.unit : '天',
+              warnRatio: warnVal !== null ? clamp(warnVal, 0, 1) : 0.75,
+              failRatio: failVal !== null ? clamp(failVal, 0, 1) : 0.5,
+              pending: Boolean(item.pending)
+            };
+          });
+
+        const rawWeight = m.weight && typeof m.weight === 'object' ? m.weight : {};
+        const wLatest = finiteNum(rawWeight.latest);
+        const wAvg = finiteNum(rawWeight.average);
+        const wChange = finiteNum(rawWeight.change);
+        const wDays = Number.isInteger(rawWeight.days) && rawWeight.days >= 0 ? rawWeight.days : 0;
+
+        const cashflowAmt = finiteNum(m.cashflowAmount);
+        const covPct = finiteNum(m.coveragePct);
+
+        return {
+          month: m.month,
+          label: typeof m.label === 'string' ? m.label : '',
+          stage: typeof m.stage === 'string' ? m.stage : '',
+          coveredDaysText: typeof m.coveredDaysText === 'string' ? m.coveredDaysText : '',
+          cashflowAmount: cashflowAmt !== null ? Math.max(0, cashflowAmt) : null,
+          coveragePct: covPct !== null ? Math.max(0, covPct) : null,
+          channels,
+          impact: {
+            posts,
+            totalFollowers: followersVal !== null ? Math.max(0, followersVal) : null,
+            totalStars: starsVal !== null ? Math.max(0, starsVal) : null,
+            followersNote: typeof rawImpact.followersNote === 'string' ? rawImpact.followersNote : ''
+          },
+          sla,
+          weight: {
+            latest: wLatest !== null && wLatest > 0 ? wLatest : null,
+            average: wAvg !== null && wAvg > 0 ? wAvg : null,
+            change: wChange,
+            changeFrom: rawWeight.changeFrom === 'prevMonth' || rawWeight.changeFrom === 'monthStart'
+              ? rawWeight.changeFrom
+              : null,
+            days: wDays
+          }
+        };
+      });
+
+    return { meta, goals, openSourceAssets, months };
+  }
 
   // Load progress data
-  let data;
+  let rawData;
   try {
     const res = await fetch('./data/progress.json', { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    data = await res.json();
+    rawData = await res.json();
   } catch (err) {
-    document.body.innerHTML =
-      '<div style="max-width:600px;margin:60px auto;padding:20px;font-family:sans-serif">' +
-      '<h2>无法加载 data/progress.json</h2>' +
-      '<p style="margin-top:8px;color:#666">请通过本地静态服务器或 GitHub Pages 访问本页面（直接双击 file:// 会触发浏览器同源限制）。</p>' +
-      '</div>';
+    const box = el('div', {
+      style: { maxWidth: '600px', margin: '60px auto', padding: '24px', fontFamily: 'sans-serif' }
+    }, [
+      el('h2', { textContent: '无法加载 data/progress.json' }),
+      el('p', {
+        style: { marginTop: '8px', color: '#666' },
+        textContent: '请通过本地静态服务器或 GitHub Pages 访问本页面（直接双击 file:// 会触发浏览器同源限制）。'
+      })
+    ]);
+    document.body.replaceChildren(box);
     return;
   }
 
-  // Render static meta
-  const { meta, goals, openSourceAssets, months } = data;
-  const currency = goals.currency || '¥';
-  const expenseItems = Array.isArray(goals.expenseItems) ? goals.expenseItems : [];
-  const monthlyBase =
-    expenseItems.length > 0
-      ? expenseItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
-      : Number(goals.monthlyBaseTarget) || 10000;
+  const { meta, goals, openSourceAssets, months } = normalizeData(rawData);
+  const currency = goals.currency;
+  const expenseItems = goals.expenseItems;
+  const expenseSumCents = expenseItems.reduce((sum, item) => sum + toCents(item.amount), 0);
+  const monthlyBaseCents = expenseSumCents > 0 ? expenseSumCents : toCents(goals.monthlyBaseTarget);
+  const monthlyBase = fromCents(monthlyBaseCents);
 
-  const fmtMoney = (n) => `${currency}${Math.round(Number(n) || 0).toLocaleString('zh-CN')}`;
+  const fmtMoneyCents = (cents) => {
+    const safe = Number.isFinite(cents) ? Math.round(cents) : 0;
+    if (safe % 100 === 0) {
+      return `${currency}${Math.round(safe / 100).toLocaleString('zh-CN')}`;
+    }
+    return `${currency}${(safe / 100).toLocaleString('zh-CN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}`;
+  };
+  const fmtMoney = (n) => fmtMoneyCents(toCents(n));
   const fmtPct = (v) => {
-    const rounded = Math.round((Number(v) || 0) * 10) / 10;
+    const safe = finiteNum(v) ?? 0;
+    const rounded = Math.round(safe * 10) / 10;
     return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+  };
+  const calcPctFromCents = (amountCents, baseCents) => {
+    if (baseCents <= 0) return 0;
+    if (amountCents < baseCents) {
+      return Math.min(99.9, Math.floor((amountCents * 1000) / baseCents) / 10);
+    }
+    return Math.round((amountCents * 1000) / baseCents) / 10;
+  };
+  const fmtTrimmed = (n) => {
+    const r = Math.round(n * 10) / 10;
+    return Number.isInteger(r) ? r.toLocaleString('zh-CN') : r.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  };
+  const fmtCompact = (v, prefix = '') => {
+    const n = finiteNum(v) ?? 0;
+    if (n === 0) return prefix ? `${prefix}0` : '0';
+    if (n >= 1e8) return `${prefix}${fmtTrimmed(n / 1e8)}亿`;
+    if (n >= 1e4) return `${prefix}${fmtTrimmed(n / 1e4)}万`;
+    if (prefix) return fmtMoney(n);
+    return Number.isInteger(n) ? n.toLocaleString('zh-CN') : fmtTrimmed(n);
+  };
+  const fmtTick = (v, prefix = '') => {
+    const n = finiteNum(v) ?? 0;
+    if (n === 0) return '0';
+    if (n >= 1e8) return `${prefix}${fmtTrimmed(n / 1e8)}亿`;
+    if (n >= 1e4) return `${prefix}${fmtTrimmed(n / 1e4)}万`;
+    if (n >= 1e3) return `${prefix}${fmtTrimmed(n / 1e3)}千`;
+    return `${prefix}${Number.isInteger(n) ? n.toLocaleString('zh-CN') : fmtTrimmed(n)}`;
+  };
+  // Compute clean Y-axis ticks using nice step sizes (1, 2, 5 × 10^n for integer counts; 1, 2, 2.5, 5 × 10^n for currency)
+  const niceAxis = (rawMax, { integerOnly = false } = {}) => {
+    const target = Math.max(1, rawMax * 1.12);
+    const roughStep = target / 3;
+    const exp = Math.floor(Math.log10(Math.max(roughStep, 1e-6)));
+    const base = 10 ** exp;
+    const niceMultipliers = integerOnly ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
+    let step = null;
+    for (const m of niceMultipliers) {
+      const cand = Number((m * base).toPrecision(12));
+      if (integerOnly && (!Number.isInteger(cand) || cand < 1)) continue;
+      if (cand >= roughStep) {
+        step = cand;
+        break;
+      }
+    }
+    if (step === null) step = Math.max(1, Math.ceil(roughStep));
+    const count = Math.max(2, Math.ceil(target / step));
+    const max = Number((step * count).toPrecision(12));
+    const ticks = Array.from({ length: count + 1 }, (_, i) => Number((i * step).toPrecision(12)));
+    return { step, max, ticks };
+  };
+  const estimateTextWidth = (str, fontSize = 11.5) => {
+    let w = 0;
+    for (const ch of String(str)) {
+      w += ch.charCodeAt(0) > 127 ? fontSize : fontSize * 0.62;
+    }
+    return w;
   };
 
   const getMonthAmount = (m) => {
-    if (typeof m.cashflowAmount === 'number' && !Number.isNaN(m.cashflowAmount)) {
+    if (typeof m.cashflowAmount === 'number') {
       return Math.max(0, m.cashflowAmount);
     }
     if (Array.isArray(m.channels) && m.channels.some((c) => typeof c.amount === 'number')) {
-      return Math.max(
-        0,
-        m.channels.reduce((sum, c) => sum + (Number(c.amount) || 0), 0)
+      return fromCents(
+        Math.max(0, m.channels.reduce((sum, c) => sum + toCents(c.amount), 0))
       );
     }
-    return Math.max(0, ((Number(m.coveragePct) || 0) / 100) * monthlyBase);
+    return fromCents(Math.max(0, Math.round((((finiteNum(m.coveragePct) ?? 0) / 100) * monthlyBaseCents))));
   };
 
-  const getMonthPct = (m) => {
-    if (monthlyBase <= 0) return 0;
-    return Math.round((getMonthAmount(m) / monthlyBase) * 1000) / 10;
-  };
+  const getMonthPct = (m) => calcPctFromCents(toCents(getMonthAmount(m)), monthlyBaseCents);
 
   // Local preview never changes recorded amounts or the public dashboard.
   const sample = new URLSearchParams(location.search).get('demo');
@@ -74,51 +390,61 @@
     && sample !== null && sample.trim() !== '' && Number.isFinite(Number(sample)) && Number(sample) >= 0;
   if (demo) {
     document.body.classList.add('demo');
-    $('demo-notice').classList.remove('hidden');
+    $('demo-notice')?.classList.remove('hidden');
   }
 
   $('author').textContent = meta.author;
-  $('site-title').textContent = meta.title.replace(meta.author, '').replace(/^\s*·\s*/, '');
+  const cleanedTitle = meta.title.replace(meta.author, '').replace(/^\s*·\s*/, '');
+  $('site-title').textContent = cleanedTitle || '副业现金流进度仪表盘';
   $('site-subtitle').textContent = meta.subtitle;
   $('privacy-note').textContent = meta.privacyNote;
-  $('updated-at').textContent = `更新于 ${meta.updatedAt}`;
-  $('city').textContent = goals.city || '';
+  $('updated-at').textContent = meta.updatedAt ? `更新于 ${meta.updatedAt}` : '暂无更新日期';
+  $('city').textContent = goals.city;
   $('cashflow-formula').textContent = goals.cashflowFormula;
-  $('footer-tagline').textContent = `${meta.author} · ${meta.tagline}`;
+  $('footer-tagline').textContent = meta.tagline ? `${meta.author} · ${meta.tagline}` : meta.author;
+  $('hero-title').textContent = goals.cashflowTitle;
+
+  const appendSafeExternalLink = (container, rawUrl, label) => {
+    if (!rawUrl) return;
+    const safe = safeHttpsUrl(rawUrl);
+    if (safe) {
+      container.append(el('a', {
+        href: safe,
+        target: '_blank',
+        rel: 'noopener',
+        textContent: label
+      }));
+    } else {
+      container.append(el('span', { textContent: label.replace(/\s*↗$/, '') }));
+    }
+  };
 
   const footerLinks = $('footer-links');
-  footerLinks.innerHTML = '';
-  if (meta.links?.insureGuide) {
-    footerLinks.innerHTML += `<a href="${meta.links.insureGuide}" target="_blank" rel="noopener">EP01 开源保险指南 ↗</a>`;
-  }
-  if (meta.links?.github) {
-    footerLinks.innerHTML += `<a href="${meta.links.github}" target="_blank" rel="noopener">GitHub 开源模板 ↗</a>`;
-  }
+  footerLinks.replaceChildren();
+  appendSafeExternalLink(footerLinks, meta.links.insureGuide, 'EP01 开源保险指南 ↗');
+  appendSafeExternalLink(footerLinks, meta.links.github, 'GitHub 开源模板 ↗');
+  footerLinks.append(el('a', { href: './admin/', textContent: '记录管理' }));
 
-  const admin = document.createElement('a');
-  admin.href = './admin/';
-  admin.textContent = '记录管理';
-  footerLinks.append(admin);
-
+  // Month picker
   const picker = $('month-picker');
   const trigger = $('month-select');
   const menu = $('month-menu');
-  let selectedMonth = months[months.length - 1].month;
+  let selectedMonth = months.length > 0 ? months[months.length - 1].month : null;
 
   function setMenuOpen(open) {
     menu.hidden = !open;
     trigger.setAttribute('aria-expanded', String(open));
-    if (open) menu.querySelector('[aria-pressed="true"]').focus();
+    if (open) menu.querySelector('[aria-pressed="true"]')?.focus();
   }
 
   $('month-count').textContent = `已记录 ${months.length} 个月`;
   const monthButtons = months.slice().reverse().map(({ month }) => {
-    const button = document.createElement('button');
     const [year, number] = month.split('-');
-    button.type = 'button';
-    button.value = month;
-    button.innerHTML = '<svg aria-hidden="true"><use href="icons.svg#check-bold"/></svg>';
-    button.prepend(`${year}年${Number(number)}月`);
+    const label = `${year}年${Number(number)}月`;
+    const button = el('button', { type: 'button', value: month }, [
+      label,
+      useIcon('check-bold')
+    ]);
     button.addEventListener('click', () => {
       setMenuOpen(false);
       trigger.focus();
@@ -128,24 +454,30 @@
     return button;
   });
 
-  trigger.addEventListener('click', () => setMenuOpen(menu.hidden));
-  picker.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !menu.hidden) {
-      setMenuOpen(false);
-      trigger.focus();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (menu.hidden) return setMenuOpen(true);
-      const offset = event.key === 'ArrowDown' ? 1 : -1;
-      const index = monthButtons.indexOf(event.target);
-      monthButtons[(index + offset + monthButtons.length) % monthButtons.length].focus();
-    }
-  });
-  const closeOutsidePicker = (event) => {
-    if (!menu.hidden && !picker.contains(event.target)) setMenuOpen(false);
-  };
-  document.addEventListener('pointerdown', closeOutsidePicker);
-  document.addEventListener('focusin', closeOutsidePicker);
+  if (months.length === 0) {
+    $('current-month').textContent = '暂无月份';
+    trigger.setAttribute('disabled', 'true');
+    trigger.setAttribute('aria-label', '暂无可选月份');
+  } else {
+    trigger.addEventListener('click', () => setMenuOpen(menu.hidden));
+    picker.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !menu.hidden) {
+        setMenuOpen(false);
+        trigger.focus();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (menu.hidden) return setMenuOpen(true);
+        const offset = event.key === 'ArrowDown' ? 1 : -1;
+        const index = monthButtons.indexOf(event.target);
+        monthButtons[(index + offset + monthButtons.length) % monthButtons.length].focus();
+      }
+    });
+    const closeOutsidePicker = (event) => {
+      if (!menu.hidden && !picker.contains(event.target)) setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutsidePicker);
+    document.addEventListener('focusin', closeOutsidePicker);
+  }
 
   const shanghaiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
 
@@ -175,192 +507,840 @@
     return { code: 'ok', label: '正常' };
   };
 
+  // Trend metric tabs (only show followers / stars when public summary data exists)
+  const hasFollowersData = months.some((m) => m.impact.totalFollowers !== null);
+  const hasStarsData = months.some((m) => m.impact.totalStars !== null);
+
+  let activeTrendMetric = 'cashflow';
+  const trendTabButtons = Array.from(document.querySelectorAll('#trend-tabs button'));
+  trendTabButtons.forEach((btn) => {
+    const metric = btn.dataset.metric;
+    if (metric === 'followers') btn.hidden = !hasFollowersData;
+    if (metric === 'stars') btn.hidden = !hasStarsData;
+    btn.addEventListener('click', () => {
+      if (btn.hidden || metric === activeTrendMetric) return;
+      activeTrendMetric = metric;
+      trendTabButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      renderTrend();
+    });
+  });
+
   const chart = $('trend-chart');
-  const renderTrendChart = () => {
-    const h = 200;
-    const padL = 48;
-    const padR = 18;
-    const padT = 22;
-    const padB = 34;
-    // Match the plot to its container without stretching text on wide screens.
-    const w = Math.max(chart.clientWidth, padL + padR + months.length * 60);
+  const trendLegend = $('trend-legend');
+
+  const renderTrend = () => {
+    if (months.length === 0) {
+      $('trend-value').textContent = '—';
+      $('trend-unit').textContent = '';
+      $('trend-note').textContent = '暂无月度公开数据';
+      if (trendLegend) {
+        trendLegend.hidden = true;
+        trendLegend.replaceChildren();
+      }
+      chart.replaceChildren(el('div', { className: 'chart-empty', textContent: '暂无月度趋势数据' }));
+      return;
+    }
+
+    const activeMonth = months.find((x) => x.month === selectedMonth) || months[months.length - 1];
+
+    const metricConfig = {
+      cashflow: {
+        label: '月度新增非工资现金流',
+        unit: '/ 月',
+        color: 'var(--c-steps)',
+        target: monthlyBase,
+        targetLabel: `目标 ${fmtMoney(monthlyBase)}`,
+        getValue: (m) => getMonthAmount(m),
+        formatHeadline: (v) => (v === null ? '—' : fmtMoney(v)),
+        formatFull: (v) => (v === null ? '暂无数据' : fmtMoney(v)),
+        formatTick: (v) => fmtTick(v, currency),
+        formatBar: (v) => fmtCompact(v, currency),
+        note: `已记录 ${months.length} 个月 · 本月覆盖率 ${fmtPct(getMonthPct(activeMonth))}`
+      },
+      followers: {
+        label: '全平台累计粉丝数',
+        unit: '粉丝',
+        color: 'var(--c-sleep)',
+        target: null,
+        targetLabel: '',
+        getValue: (m) => m.impact.totalFollowers,
+        formatHeadline: (v) => (v === null ? '—' : Math.round(v).toLocaleString('zh-CN')),
+        formatFull: (v) => (v === null ? '暂无数据' : `${Math.round(v).toLocaleString('zh-CN')} 粉丝`),
+        formatTick: (v) => fmtTick(v),
+        formatBar: (v) => fmtCompact(v),
+        note: `全平台累计 · 已记录 ${months.length} 个月`
+      },
+      stars: {
+        label: '开源工具累计 Star',
+        unit: 'Star',
+        color: 'var(--c-workout)',
+        target: null,
+        targetLabel: '',
+        getValue: (m) => m.impact.totalStars,
+        formatHeadline: (v) => (v === null ? '—' : Math.round(v).toLocaleString('zh-CN')),
+        formatFull: (v) => (v === null ? '暂无数据' : `${Math.round(v).toLocaleString('zh-CN')} Star`),
+        formatTick: (v) => fmtTick(v),
+        formatBar: (v) => fmtCompact(v),
+        note: `历史月份取快照 · 已记录 ${months.length} 个月`
+      }
+    };
+
+    const cfg = metricConfig[activeTrendMetric] || metricConfig.cashflow;
+    const values = months.map((m) => cfg.getValue(m));
+    const numericValues = values.filter((v) => v !== null);
+    const activeVal = cfg.getValue(activeMonth);
+
+    $('trend-value').textContent = cfg.formatHeadline(activeVal);
+    $('trend-unit').textContent = activeVal === null ? '' : cfg.unit;
+    $('trend-note').textContent = activeVal === null ? `${cfg.note} · 当月暂无数据` : cfg.note;
+
+    // Dedicated legend row outside plot area so target text never collides with bar labels
+    if (trendLegend) {
+      if (cfg.target && cfg.target > 0) {
+        trendLegend.hidden = false;
+        trendLegend.replaceChildren(
+          el('span', { className: 'chart-legend-line', 'aria-hidden': 'true' }),
+          el('span', { textContent: cfg.targetLabel })
+        );
+      } else {
+        trendLegend.hidden = true;
+        trendLegend.replaceChildren();
+      }
+    }
+
+    const rawMax = Math.max(cfg.target || 0, ...numericValues, 1);
+    const axis = niceAxis(rawMax, { integerOnly: activeTrendMetric !== 'cashflow' });
+    const ceilMax = axis.max;
+    const tickLabels = axis.ticks.map((v) => cfg.formatTick(v));
+    const maxTickW = Math.max(...tickLabels.map((t) => estimateTextWidth(t, 11)));
+
+    const h = 176;
+    const padL = Math.max(48, Math.ceil(maxTickW) + 14);
+    const padR = 16;
+    const padT = 24;
+    const padB = 28;
+    const containerW = chart.clientWidth || 460;
+    const w = Math.max(containerW, padL + padR + months.length * 56);
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
-    const maxVal = Math.max(20, ...months.map(getMonthPct));
-    const ceilMax = Math.ceil(maxVal / 10) * 10;
 
-    const gridLines = [0, 0.5, 1]
-      .map((f) => {
-        const y = padT + plotH * (1 - f);
-        const val = Math.round(ceilMax * f);
-        return `
-          <line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="${f === 0 ? '' : '3,3'}" />
-          <text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="13" fill="var(--text-muted)">${val}%</text>
-        `;
-      })
-      .join('');
+    const svg = svgEl('svg', {
+      width: w,
+      height: h,
+      role: 'img',
+      'aria-label': `${cfg.label}月度柱状图，当前月 ${cfg.formatFull(activeVal)}`
+    });
 
+    // Horizontal gridlines & Y-axis ticks
+    axis.ticks.forEach((tickVal, i) => {
+      const f = ceilMax > 0 ? tickVal / ceilMax : 0;
+      const y = padT + plotH * (1 - f);
+      svg.append(
+        svgEl('line', {
+          x1: padL,
+          y1: y,
+          x2: w - padR,
+          y2: y,
+          stroke: 'var(--line)',
+          'stroke-width': 1
+        }),
+        svgEl('text', {
+          x: padL - 8,
+          y: y + 4,
+          'text-anchor': 'end',
+          'font-size': 11,
+          fill: 'var(--text-3)',
+          textContent: tickLabels[i]
+        })
+      );
+    });
+
+    // Target dashed line only (label sits cleanly in .chart-legend above the chart)
+    if (cfg.target && cfg.target > 0) {
+      const ty = padT + plotH * (1 - cfg.target / ceilMax);
+      svg.append(
+        svgEl('line', {
+          x1: padL,
+          y1: ty,
+          x2: w - padR,
+          y2: ty,
+          stroke: 'var(--text-3)',
+          'stroke-width': 1.2,
+          'stroke-dasharray': '4 4',
+          opacity: 0.72
+        })
+      );
+    }
+
+    // Determine bar-top label visibility to avoid adjacent overlaps
     const step = plotW / months.length;
     const activeIndex = months.findIndex((m) => m.month === selectedMonth);
-    const barW = Math.min(46, step / 1.8);
-    const bars = months
-      .map((m, idx) => {
-        const cx = padL + step * (idx + 0.5);
-        const pct = Math.max(0, getMonthPct(m));
-        const barH = Math.max(4, (pct / ceilMax) * plotH);
-        const y = padT + plotH - barH;
-        const isActive = idx === activeIndex;
-        const fill = isActive ? 'var(--primary)' : 'var(--accent)';
-        const opacity = isActive ? '1' : '0.55';
-        return `
-          <g>
-            <rect x="${cx - barW / 2}" y="${y}" width="${barW}" height="${barH}" rx="5" fill="${fill}" opacity="${opacity}" />
-            <text x="${cx}" y="${y - 6}" text-anchor="middle" font-size="14" font-weight="600" fill="var(--text)">${fmtPct(pct)}</text>
-            <text x="${cx}" y="${h - 12}" text-anchor="middle" font-size="14" fill="var(--text-muted)">${m.month.slice(2)}</text>
-          </g>
-        `;
-      })
-      .join('');
+    const barW = Math.min(34, Math.max(12, step * 0.44));
 
-    chart.innerHTML = `
-      <svg width="${w}" height="${h}" role="img" aria-label="月度开销覆盖率趋势图">
-        ${gridLines}
-        ${bars}
-      </svg>
-    `;
-    if (w > chart.clientWidth && activeIndex >= 0) {
-      chart.scrollLeft = padL + (activeIndex + 0.5) * step - chart.clientWidth / 2;
+    const barMeta = months.map((m, idx) => {
+      const val = values[idx];
+      const cx = padL + step * (idx + 0.5);
+      const label = val === null ? '—' : cfg.formatBar(val);
+      const labelW = estimateTextWidth(label, 11.5);
+      return { idx, m, val, cx, label, labelW };
+    });
+
+    let hasOverlap = false;
+    for (let i = 1; i < barMeta.length; i++) {
+      const prev = barMeta[i - 1];
+      const curr = barMeta[i];
+      if (prev.cx + prev.labelW / 2 + 6 > curr.cx - curr.labelW / 2) {
+        hasOverlap = true;
+        break;
+      }
+    }
+
+    const visibleLabelIndices = new Set();
+    if (!hasOverlap) {
+      barMeta.forEach((b) => visibleLabelIndices.add(b.idx));
+    } else {
+      const nonNull = barMeta.filter((b) => b.val !== null);
+      if (nonNull.length > 0) {
+        const first = nonNull[0];
+        const last = nonNull[nonNull.length - 1];
+        let maxBar = nonNull[0];
+        for (const b of nonNull) {
+          if (b.val > maxBar.val) maxBar = b;
+        }
+        visibleLabelIndices.add(maxBar.idx);
+        const fitsWith = (candidate, existingIdx) => {
+          const ex = barMeta[existingIdx];
+          return Math.abs(candidate.cx - ex.cx) >= (candidate.labelW + ex.labelW) / 2 + 6;
+        };
+        if (fitsWith(first, maxBar.idx)) visibleLabelIndices.add(first.idx);
+        if (
+          last.idx !== first.idx
+          && fitsWith(last, maxBar.idx)
+          && (!visibleLabelIndices.has(first.idx) || fitsWith(last, first.idx))
+        ) {
+          visibleLabelIndices.add(last.idx);
+        }
+      }
+      // Keep missing-month dash markers visible if they don't collide with kept numeric labels
+      barMeta.filter((b) => b.val === null).forEach((b) => {
+        const collides = Array.from(visibleLabelIndices).some((idx) => {
+          const ex = barMeta[idx];
+          return Math.abs(b.cx - ex.cx) < (b.labelW + ex.labelW) / 2 + 4;
+        });
+        if (!collides) visibleLabelIndices.add(b.idx);
+      });
+    }
+
+    barMeta.forEach(({ idx, m, val, cx, label }) => {
+      const isActive = idx === activeIndex;
+      const [yr, mo] = m.month.split('-');
+      const monthCn = `${yr}年${Number(mo)}月`;
+      const barAriaLabel = `${monthCn}：${cfg.formatFull(val)}`;
+      const children = [
+        svgEl('title', { textContent: barAriaLabel })
+      ];
+
+      if (val === null) {
+        // Missing month: no bar rect, render muted dash above baseline
+        if (visibleLabelIndices.has(idx)) {
+          children.push(
+            svgEl('text', {
+              x: cx,
+              y: padT + plotH - 8,
+              'text-anchor': 'middle',
+              'font-size': 12,
+              fill: 'var(--text-3)',
+              textContent: '—'
+            })
+          );
+        }
+      } else {
+        const barH = val > 0 ? Math.max(6, (val / ceilMax) * plotH) : 4;
+        const y = padT + plotH - barH;
+        children.push(
+          svgEl('rect', {
+            x: cx - barW / 2,
+            y,
+            width: barW,
+            height: barH,
+            rx: Math.min(8, barW / 2),
+            fill: cfg.color,
+            opacity: isActive ? 1 : 0.45
+          })
+        );
+        if (visibleLabelIndices.has(idx)) {
+          children.push(
+            svgEl('text', {
+              x: cx,
+              y: y - 6,
+              'text-anchor': 'middle',
+              'font-size': 11.5,
+              'font-weight': isActive ? 700 : 500,
+              fill: isActive ? 'var(--text)' : 'var(--text-3)',
+              textContent: label
+            })
+          );
+        }
+      }
+
+      children.push(
+        svgEl('text', {
+          x: cx,
+          y: h - 8,
+          'text-anchor': 'middle',
+          'font-size': 11.5,
+          fill: isActive ? 'var(--text)' : 'var(--text-3)',
+          'font-weight': isActive ? 600 : 400,
+          textContent: m.month.slice(2)
+        })
+      );
+
+      svg.append(svgEl('g', { role: 'img', 'aria-label': barAriaLabel }, children));
+    });
+
+    chart.replaceChildren(svg);
+    if (w > containerW && activeIndex >= 0) {
+      chart.scrollLeft = padL + (activeIndex + 0.5) * step - containerW / 2;
     }
   };
 
-  new ResizeObserver(renderTrendChart).observe(chart);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(renderTrend).observe(chart);
+  }
 
+  // Hero Ring animation & adaptive sizing
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const water = $('water');
-  let rise;
-  reduceMotion.addEventListener('change', () => rise?.cancel());
+  const ringProgress = $('ring-progress');
+  let ringAnim;
+  reduceMotion.addEventListener?.('change', () => ringAnim?.cancel());
 
-  function renderGauge(amount, pct) {
-    const level = Math.min(100, Math.max(0, pct));
-    const reading = fmtPct(pct).slice(0, -1);
-    $('cashflow-pct').textContent = reading;
-    $('gauge').classList.toggle('compact', reading.length > 3);
-    $('cashflow-amount').textContent = fmtMoney(amount);
-    $('cashflow-target').textContent = fmtMoney(monthlyBase);
+  function renderHero(m, amount, pct, paidCount) {
+    const amountCents = Math.max(0, toCents(amount));
+    const capped = Math.min(100, Math.max(0, pct));
+    const amountText = fmtMoneyCents(amountCents);
+    const targetText = fmtMoneyCents(monthlyBaseCents);
+    const pctText = fmtPct(pct);
 
-    // The steady waterline is the centre of the waves, measured from the bottom.
-    rise?.cancel();
-    water.style.setProperty('--level', level + '%');
-    water.classList.toggle('still', level === 0);
-    if (level > 0 && !reduceMotion.matches) {
-      // Animate the level itself so the ripples flatten at the bottom and top.
-      const frames = 'registerProperty' in CSS
-        ? [{ '--level': '0%' }, { '--level': level + '%' }]
-        : [{ transform: 'translateY(0)' }, { transform: `translateY(-${level}%)` }];
-      rise = water.animate(frames, { duration: 1750, easing: 'cubic-bezier(.32, 0, .18, 1)' });
-      if (level === 100) rise.onfinish = () => water.classList.add('still');
+    const amtEl = $('cashflow-amount');
+    amtEl.textContent = amountText;
+    $('cashflow-target').textContent = targetText;
+
+    // Adaptive sizing for large amounts & stacked hero layout when amount is very wide
+    const heroCard = $('hero-card');
+    const heroTotal = $('hero-total');
+    if (heroCard) heroCard.classList.toggle('hero-wide', amountText.length >= 10);
+    if (heroTotal) {
+      heroTotal.classList.toggle('total-md', amountText.length >= 7 && amountText.length <= 9);
+      heroTotal.classList.toggle('total-lg', amountText.length >= 10 && amountText.length <= 12);
+      heroTotal.classList.toggle('total-xl', amountText.length >= 13);
+    }
+
+    const pctEl = $('cashflow-pct');
+    pctEl.textContent = pctText;
+    pctEl.classList.toggle('pct-md', pctText.length >= 5 && pctText.length <= 6);
+    pctEl.classList.toggle('pct-sm', pctText.length >= 7 && pctText.length <= 8);
+    pctEl.classList.toggle('pct-xs', pctText.length >= 9);
+
+    const coveredAll = monthlyBaseCents > 0 && amountCents >= monthlyBaseCents;
+    const surplusCents = Math.max(0, amountCents - monthlyBaseCents);
+    const gapCents = Math.max(0, monthlyBaseCents - amountCents);
+    const surplus = surplusCents > 0 ? `，结余 ${fmtMoneyCents(surplusCents)}` : '';
+    $('next-goal').textContent = !m
+      ? '暂无月度公开记录'
+      : coveredAll
+        ? `已覆盖 ${targetText} 刚性底盘${surplus}`
+        : `距 ${targetText} 底盘还差 ${fmtMoneyCents(gapCents)}`;
+
+    const activeChannels = m && Array.isArray(m.channels)
+      ? m.channels.filter((c) => toCents(c.amount) > 0).length
+      : 0;
+    $('active-channels').textContent = demo ? '模拟' : String(activeChannels);
+    $('lit-bills').textContent = `${paidCount}/${expenseItems.length}`;
+
+    $('ring-svg').setAttribute(
+      'aria-label',
+      `家庭刚性月开销覆盖率 ${pctText}，当前 ${amountText}，目标 ${targetText}`
+    );
+
+    ringAnim?.cancel();
+    const targetDash = `${capped} 100`;
+    ringProgress.setAttribute('stroke-dasharray', targetDash);
+    ringProgress.setAttribute('stroke-opacity', capped > 0 ? '1' : '0');
+    if (capped > 0 && !reduceMotion.matches && typeof ringProgress.animate === 'function') {
+      ringAnim = ringProgress.animate(
+        [{ strokeDasharray: '0 100' }, { strokeDasharray: targetDash }],
+        { duration: 760, easing: 'cubic-bezier(.22, .8, .24, 1)' }
+      );
     }
   }
 
-  const icons = {
-    utilities: 'lightning-fill', groceries: 'carrot', daily: 'basket', commute: 'car',
-    child: 'backpack', medical: 'first-aid-kit', social_security: 'shield-check', insurance: 'umbrella'
+  // 8-Step Rigid Expenses Ladder
+  const expenseIcons = {
+    utilities: 'lightning-fill',
+    groceries: 'carrot',
+    daily: 'basket',
+    commute: 'car',
+    child: 'backpack',
+    medical: 'first-aid-kit',
+    social_security: 'shield-check',
+    insurance: 'umbrella'
   };
 
   function renderExpenses(amount) {
-    let cumulative = 0;
-    let count = 0;
-    let next = '';
-    $('expense-list').innerHTML = expenseItems.map((item) => {
-      const cost = Number(item.amount) || 0;
-      const covered = Math.min(cost, Math.max(0, amount - cumulative));
-      cumulative += cost;
-      const done = covered >= cost;
-      const current = !done && !next;
-      if (done) count++;
-      if (current) {
-        const target = amount === 0 ? '第一笔账单' : item.name;
-        next = `还差 ${fmtMoney(cost - covered)}，就能覆盖${target}`;
+    const amountCents = Math.max(0, toCents(amount));
+    let cumulativeCents = 0;
+    let paidCount = 0;
+    let foundCurrent = false;
+    const list = $('expense-list');
+    const progressBar = $('expense-stack');
+    const summaryText = $('expense-summary-text');
+    list.replaceChildren();
+    progressBar?.replaceChildren();
+
+    const boundaries = [];
+
+    expenseItems.forEach((item, idx) => {
+      const costCents = Math.max(0, toCents(item.amount));
+      const coveredCents = Math.min(costCents, Math.max(0, amountCents - cumulativeCents));
+      cumulativeCents += costCents;
+      if (idx < expenseItems.length - 1 && monthlyBaseCents > 0) {
+        const posPct = (cumulativeCents / monthlyBaseCents) * 100;
+        if (posPct > 0 && posPct < 100) {
+          boundaries.push({ cumulativeCents, posPct });
+        }
       }
-      const progress = covered ? `已覆盖 ${Math.floor(covered / cost * 100)}%` : '下一项';
-      return `
-        <li class="${done ? 'paid' : current ? 'current' : ''}">
-          <details>
-            <summary>
-              <span class="marker" aria-hidden="true">${done ? '<svg><use href="icons.svg#check-bold"/></svg>' : ''}</span>
-              <svg class="bill-icon" aria-hidden="true"><use href="icons.svg#${icons[item.id] || 'receipt'}"/></svg>
-              <span class="bill-label">${item.name}${current ? `<small>${progress}</small>` : ''}</span>
-              <strong>${fmtMoney(cost)}</strong>
-            </summary>
-            <p>${item.desc || ''}</p>
-            <p>已覆盖 ${fmtMoney(covered)} · 累计目标 ${fmtMoney(cumulative)}（${fmtPct(cumulative / monthlyBase * 100)}）</p>
-          </details>
-        </li>`;
-    }).join('');
-    $('expense-head-status').textContent = `已覆盖 ${count} / ${expenseItems.length} 项`;
-    const surplus = amount > monthlyBase ? `，结余 ${fmtMoney(amount - monthlyBase)}` : '';
-    $('next-goal').textContent = next || (amount >= monthlyBase
-      ? `本月家庭账单已全部覆盖${surplus}`
-      : `距离月目标还差 ${fmtMoney(monthlyBase - amount)}`);
+      const validBill = costCents > 0;
+      const done = validBill && coveredCents >= costCents;
+      const current = validBill && !done && !foundCurrent;
+      if (done) paidCount++;
+      if (current) foundCurrent = true;
+
+      // Integer cents division avoids IEEE-754 floor errors (e.g. 203/700 = 29%); unlit items cap at 99%
+      const ratioPct = costCents > 0
+        ? (done ? 100 : Math.min(99, Math.floor((coveredCents * 100) / costCents)))
+        : 0;
+
+      const remainingCents = Math.max(0, costCents - coveredCents);
+      const badgeText = done
+        ? '已点亮'
+        : current
+          ? `还差 ${fmtMoneyCents(remainingCents)}`
+          : '待点亮';
+
+      const li = el('li', {
+        className: `expense-item${done ? ' paid' : current ? ' current' : ''}`
+      });
+
+      const stepIcon = el('span', { className: 'expense-step-ico', 'aria-hidden': 'true' }, [
+        useIcon(done ? 'check-bold' : (expenseIcons[item.id] || 'receipt'))
+      ]);
+
+      const nameWrap = el('span', { className: 'expense-name' }, [
+        item.name,
+        el('span', { className: 'expense-badge', textContent: badgeText })
+      ]);
+
+      const row = el('div', { className: 'expense-row' }, [
+        stepIcon,
+        nameWrap,
+        el('strong', { className: 'expense-amt num', textContent: fmtMoneyCents(costCents) })
+      ]);
+
+      // Only the active in-progress item carries a thin 4px progress bar
+      const currBar = current
+        ? el('div', {
+            className: 'expense-curr-bar',
+            role: 'progressbar',
+            'aria-valuenow': String(ratioPct),
+            'aria-valuemin': '0',
+            'aria-valuemax': '100',
+            'aria-label': `${item.name}进度 ${ratioPct}%`
+          }, [
+            el('div', { className: 'expense-curr-fill', style: { width: `${ratioPct}%` } })
+          ])
+        : null;
+
+      const summary = el('summary', {}, [row, currBar]);
+
+      const detail = el('div', { className: 'expense-detail' }, [
+        item.desc ? el('p', { textContent: item.desc }) : null,
+        el('p', {
+          textContent: `已覆盖 ${fmtMoneyCents(coveredCents)}（${ratioPct}%） · 累计目标 ${fmtMoneyCents(cumulativeCents)}（${fmtPct(monthlyBaseCents > 0 ? (cumulativeCents / monthlyBaseCents) * 100 : 0)}）`
+        })
+      ]);
+
+      li.append(el('details', {}, [summary, detail]));
+      list.append(li);
+    });
+
+    const cappedCoveredCents = Math.min(amountCents, monthlyBaseCents);
+    const cappedCovered = fromCents(cappedCoveredCents);
+    const fillPct = monthlyBaseCents > 0 ? clamp((cappedCoveredCents * 100) / monthlyBaseCents, 0, 100) : 0;
+
+    if (progressBar) {
+      if (fillPct > 0) {
+        progressBar.append(el('i', {
+          className: 'expense-progress-fill',
+          style: { width: `${fillPct}%` }
+        }));
+      }
+      boundaries.forEach(({ cumulativeCents: markCents, posPct }) => {
+        const isFilled = cappedCoveredCents >= markCents;
+        progressBar.append(el('span', {
+          className: `expense-tick${isFilled ? ' is-filled' : ''}`,
+          style: { left: `${posPct}%` },
+          'aria-hidden': 'true'
+        }));
+      });
+      progressBar.setAttribute('role', 'progressbar');
+      progressBar.setAttribute('aria-valuemin', '0');
+      progressBar.setAttribute('aria-valuemax', String(fromCents(monthlyBaseCents)));
+      progressBar.setAttribute('aria-valuenow', String(cappedCovered));
+      progressBar.setAttribute(
+        'aria-label',
+        `已覆盖 ${fmtMoneyCents(cappedCoveredCents)}，共 ${fmtMoneyCents(monthlyBaseCents)}，已点亮 ${paidCount}/${expenseItems.length} 项`
+      );
+    }
+
+    if (summaryText) {
+      summaryText.textContent = `已覆盖 ${fmtMoneyCents(cappedCoveredCents)} / ${fmtMoneyCents(monthlyBaseCents)}`;
+    }
+    $('expense-head-status').textContent = `已点亮 ${paidCount} / ${expenseItems.length} 项`;
+    return { paidCount };
   }
 
+  // Income Sources Breakdown
+  const channelColors = ['var(--c-steps)', 'var(--c-sleep)', 'var(--c-oxygen)', 'var(--c-body)'];
+
+  function renderIncome(m, amount) {
+    const stack = $('income-stack');
+    const mix = $('channel-mix');
+    stack.replaceChildren();
+    mix.replaceChildren();
+
+    if (!m) {
+      $('cashflow-days').textContent = '暂无收入来源记录';
+      stack.setAttribute('aria-label', '暂无收入来源数据');
+      mix.append(el('p', { className: 'empty-list', textContent: '暂无月度收入来源记录' }));
+      return;
+    }
+
+    const coveredDays = monthlyBase > 0 ? Math.round((amount / monthlyBase) * 300) / 10 : 0;
+    $('cashflow-days').textContent = m.coveredDaysText || `按当前进度可覆盖约 ${coveredDays} 天家庭开销`;
+
+    const channels = m.channels;
+    if (channels.length === 0) {
+      stack.setAttribute('aria-label', '暂无收入来源数据');
+      mix.append(el('p', { className: 'empty-list', textContent: '本月暂无渠道明细' }));
+      return;
+    }
+
+    const totalChannelAmt = channels.reduce((s, c) => s + (typeof c.amount === 'number' ? Math.max(0, c.amount) : 0), 0);
+    const summaryParts = [];
+
+    channels.forEach((ch, idx) => {
+      const color = channelColors[idx % channelColors.length];
+      const hasAmount = typeof ch.amount === 'number';
+      const safeAmt = hasAmount ? Math.max(0, ch.amount) : 0;
+      const sharePct = hasAmount
+        ? totalChannelAmt > 0
+          ? clamp(Math.round((safeAmt / totalChannelAmt) * 100), 0, 100)
+          : 0
+        : clamp(Math.round(Number(ch.pct) || 0), 0, 100);
+
+      summaryParts.push(`${ch.name} ${sharePct}%`);
+
+      if (sharePct > 0) {
+        stack.append(el('i', {
+          className: 'income-stack-seg',
+          style: { width: `${sharePct}%`, background: color }
+        }));
+      }
+
+      const chip = el('div', { className: 'channel-chip' }, [
+        el('div', { className: 'ch-head' }, [
+          el('span', { className: 'ch-dot', style: { background: color }, 'aria-hidden': 'true' }),
+          el('span', { textContent: ch.name })
+        ]),
+        el('div', { className: 'ch-val' }, [
+          el('b', { className: 'num', textContent: hasAmount ? fmtMoney(safeAmt) : `${sharePct}%` }),
+          hasAmount ? el('span', { className: 'ch-share num', textContent: `${sharePct}%` }) : null
+        ])
+      ]);
+      mix.append(chip);
+    });
+
+    stack.setAttribute('aria-label', summaryParts.length ? `收入来源占比：${summaryParts.join('，')}` : '暂无收入来源数据');
+  }
+
+  // Mini SVG sparkline for health cards — ONLY uses public monthly summary values, NEVER daily data.
+  // Never renders when fewer than 2 monthly summary points exist.
+  function buildMonthlySparkline(monthlyValues, colorVar, label) {
+    const points = monthlyValues.filter((v) => typeof v === 'number' && Number.isFinite(v));
+    if (points.length < 2) return null;
+
+    const w = 104;
+    const h = 34;
+    const pad = 4;
+    const min = Math.min(...points);
+    const max = Math.max(...points);
+    const span = max - min || 1;
+
+    const coords = points.map((v, i) => {
+      const x = pad + (i / (points.length - 1)) * (w - pad * 2);
+      const y = h - pad - ((v - min) / span) * (h - pad * 2);
+      return [x, y];
+    });
+
+    const d = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+    const [lastX, lastY] = coords[coords.length - 1];
+
+    return svgEl('svg', {
+      class: 'metric-spark',
+      viewBox: `0 0 ${w} ${h}`,
+      role: 'img',
+      'aria-label': `${label}近 ${points.length} 个月汇总趋势`
+    }, [
+      svgEl('path', {
+        d,
+        fill: 'none',
+        stroke: colorVar,
+        'stroke-width': 2.2,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round'
+      }),
+      svgEl('circle', {
+        cx: lastX.toFixed(1),
+        cy: lastY.toFixed(1),
+        r: 3,
+        fill: colorVar
+      })
+    ]);
+  }
+
+  // Clean inline stroke icons for the 4 health & family cards
+  function healthStrokeIcon(key) {
+    const attrs = {
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 2,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true'
+    };
+    if (key === 'sleep') {
+      return svgEl('svg', attrs, [
+        svgEl('path', { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' })
+      ]);
+    }
+    if (key === 'exercise') {
+      return svgEl('svg', attrs, [
+        svgEl('path', { d: 'M12 2c.5 3.5-2 5.5-2 8.5a4 4 0 0 0 8 0c0-3-2-5-2-8.5' }),
+        svgEl('path', { d: 'M8.5 14.5A4.5 4.5 0 0 0 12 22a6 6 0 0 0 6-6c0-2-1-3.5-2-5' })
+      ]);
+    }
+    if (key === 'family') {
+      return svgEl('svg', attrs, [
+        svgEl('path', { d: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z' })
+      ]);
+    }
+    return svgEl('svg', attrs, [
+      svgEl('rect', { x: 3, y: 4, width: 18, height: 16, rx: 4 }),
+      svgEl('path', { d: 'M8 10a4 4 0 0 1 8 0' }),
+      svgEl('path', { d: 'M12 10l2-2' })
+    ]);
+  }
+
+  const slaColorMap = {
+    sleep: 'var(--c-sleep)',
+    exercise: 'var(--c-heart)',
+    family: 'var(--c-stress)',
+    weight: 'var(--c-body)'
+  };
+
+  const statusChipClass = (code) => {
+    if (code === 'ok') return 'chip chip-up';
+    if (code === 'warn') return 'chip chip-warn';
+    if (code === 'fail') return 'chip chip-down';
+    if (code === 'tracked') return 'chip chip-tracked';
+    return 'chip';
+  };
+
+  const formatWeightChange = (w) => {
+    if (typeof w.change !== 'number' || !Number.isFinite(w.change)) return '';
+    if (w.changeFrom !== 'prevMonth' && (Number(w.days) || 0) <= 1) return '';
+    const prefix = w.changeFrom === 'prevMonth' ? '较上月' : '较月初';
+    if (w.change === 0) return `${prefix} 持平`;
+    const sign = w.change > 0 ? '+' : '';
+    return `${prefix} ${sign}${w.change.toFixed(1)} kg`;
+  };
+
+  function renderHealth(m) {
+    const grid = $('sla-grid');
+    grid.replaceChildren();
+
+    if (!m) {
+      $('health-period').textContent = '暂无月度记录';
+      grid.append(el('article', { className: 'card metric' }, [
+        el('p', { className: 'metric-foot', textContent: '暂无健康与陪伴记录' })
+      ]));
+      $('circuit-banner').classList.add('hidden');
+      return;
+    }
+
+    const period = healthPeriod(m.month);
+    $('health-period').textContent = period.current ? '达标天数 / 已过天数（含今天）' : '达标天数 / 已过天数';
+
+    const failedItems = [];
+
+    m.sla.forEach((item) => {
+      const weekendOnly = item.key === 'family';
+      const elapsed = weekendOnly ? period.weekends : period.elapsed;
+      const st = evalSlaStatus(item, period.complete);
+      if (st.code === 'fail') failedItems.push(item.name);
+
+      const color = slaColorMap[item.key] || 'var(--accent)';
+      const monthlySeries = months.map((mo) => {
+        const entry = mo.sla.find((s) => s.key === item.key);
+        return entry ? entry.actual : null;
+      });
+      const spark = buildMonthlySparkline(monthlySeries, color, item.name);
+
+      const card = el('article', {
+        className: `card metric sla-${st.code}`,
+        style: { '--c': color }
+      }, [
+        el('div', { className: 'metric-head' }, [
+          el('span', { className: 'metric-title' }, [
+            el('span', { className: 'metric-ico' }, [healthStrokeIcon(item.key)]),
+            item.name
+          ]),
+          el('span', { className: statusChipClass(st.code), textContent: st.label })
+        ]),
+        el('div', { className: 'metric-body' }, [
+          el('div', { className: 'metric-val' }, [
+            el('b', { className: 'num', textContent: item.actual !== null ? String(item.actual) : '--' }),
+            el('span', { textContent: `/ ${elapsed} ${item.unit}` })
+          ]),
+          spark
+        ]),
+        el('p', {
+          className: 'metric-foot',
+          textContent: `月目标 ${item.target} ${item.unit}${weekendOnly ? ' · 仅计周六和周日' : ''}`
+        })
+      ]);
+      grid.append(card);
+    });
+
+    // 4th card: Weight
+    const weight = m.weight;
+    const hasWeight = weight.latest !== null;
+    const weightDays = weight.days >= 1 ? weight.days : 1;
+    const weightCode = hasWeight ? 'tracked' : 'pending';
+    const weightTag = hasWeight ? `已记录 ${weightDays} 天` : '待记录';
+    const changeText = formatWeightChange(weight);
+    const weightDetails = hasWeight
+      ? [
+          weight.average !== null ? `月均 ${weight.average.toFixed(1)} kg` : '',
+          changeText
+        ].filter(Boolean).join(' · ') || '当月最新体重'
+      : '当月最新体重 · 暂未打卡';
+
+    const weightSeries = months.map((mo) => mo.weight.latest);
+    const weightSpark = buildMonthlySparkline(weightSeries, slaColorMap.weight, '月度体重');
+
+    const weightCard = el('article', {
+      className: `card metric sla-${weightCode}`,
+      style: { '--c': slaColorMap.weight }
+    }, [
+      el('div', { className: 'metric-head' }, [
+        el('span', { className: 'metric-title' }, [
+          el('span', { className: 'metric-ico' }, [healthStrokeIcon('weight')]),
+          '本月体重'
+        ]),
+        el('span', { className: statusChipClass(weightCode), textContent: weightTag })
+      ]),
+      el('div', { className: 'metric-body' }, [
+        el('div', { className: 'metric-val' }, [
+          el('b', { className: 'num', textContent: hasWeight ? weight.latest.toFixed(1) : '--' }),
+          el('span', { textContent: 'kg' })
+        ]),
+        weightSpark
+      ]),
+      el('p', { className: 'metric-foot', textContent: weightDetails })
+    ]);
+    grid.append(weightCard);
+
+    const banner = $('circuit-banner');
+    if (failedItems.length > 0) {
+      $('circuit-banner-text').textContent = `本月「${failedItems.join('、')}」低于底线，下月减少内容产出。`;
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  // Content & Open Source
   function renderList(list, entries, emptyText, compact = false) {
     list.replaceChildren();
     if (!entries.length) {
-      const empty = document.createElement('li');
-      empty.className = 'empty-list';
-      empty.textContent = emptyText;
-      list.append(empty);
+      list.append(el('li', { className: 'empty-list', textContent: emptyText }));
       return;
     }
 
     for (const entry of entries) {
-      const row = document.createElement('li');
+      const row = el('li');
       if (entry.date) {
-        const date = document.createElement('time');
-        date.dateTime = entry.date;
-        date.textContent = entry.date.replaceAll('-', '.');
-        row.append(date);
+        row.append(el('time', { datetime: entry.date, textContent: entry.date.replaceAll('-', '.') }));
       }
-      const title = document.createElement(entry.url ? 'a' : 'strong');
-      title.textContent = entry.name;
-      if (entry.url) title.href = entry.url;
-      row.append(title);
+      const safeUrl = safeHttpsUrl(entry.url);
+      if (safeUrl) {
+        row.append(el('a', { href: safeUrl, target: '_blank', rel: 'noopener', textContent: entry.name }));
+      } else {
+        row.append(el('strong', { textContent: entry.name }));
+      }
       if (!compact && entry.desc) {
-        const description = document.createElement('p');
-        description.textContent = entry.desc;
-        row.append(description);
+        row.append(el('p', { textContent: entry.desc }));
       }
       if (!compact && entry.repository) {
-        const source = document.createElement('a');
-        source.href = entry.repository;
-        source.textContent = 'GitHub 仓库';
-        row.append(source);
+        const safeRepo = safeHttpsUrl(entry.repository);
+        if (safeRepo) {
+          row.append(el('a', {
+            href: safeRepo,
+            target: '_blank',
+            rel: 'noopener',
+            textContent: 'GitHub 仓库'
+          }));
+        } else {
+          row.append(el('span', { textContent: 'GitHub 仓库' }));
+        }
       }
       list.append(row);
     }
   }
 
   function renderImpact(month) {
-    const impact = month.impact || {};
-    // For entries sharing a month without exact dates, show the last addition first.
+    const impact = month ? month.impact : { totalFollowers: null, totalStars: null, followersNote: '' };
     const newestFirst = (a, b) => b.date.localeCompare(a.date);
-    const posts = months
-      .filter((m) => m.month <= month.month)
-      .flatMap((m) => (m.impact?.posts || []).map((post) => ({
-        ...post, date: post.publishedAt || m.month
-      })))
-      .reverse().sort(newestFirst);
+    const posts = month
+      ? months
+          .filter((m) => m.month <= month.month)
+          .flatMap((m) => m.impact.posts.map((post) => ({
+            ...post, date: post.publishedAt || m.month
+          })))
+          .reverse().sort(newestFirst)
+      : [];
     const tools = openSourceAssets
-      .filter((tool) => tool.status === 'live' && (!tool.launchedAt || tool.launchedAt.slice(0, 7) <= month.month))
+      .filter((tool) => tool.status === 'live' && (!month || !tool.launchedAt || tool.launchedAt.slice(0, 7) <= month.month))
       .map((tool) => ({ ...tool, date: tool.launchedAt || '' }))
       .reverse().sort(newestFirst);
 
     $('total-posts').textContent = posts.length.toLocaleString('zh-CN');
-    $('total-followers').textContent = impact.totalFollowers?.toLocaleString('zh-CN') ?? '—';
+    $('total-followers').textContent = impact.totalFollowers !== null ? impact.totalFollowers.toLocaleString('zh-CN') : '—';
     $('followers-badge').title = impact.followersNote || '全平台累计';
-    $('oss-count').textContent = tools.length;
-    $('total-stars').textContent = impact.totalStars?.toLocaleString('zh-CN') ?? '—';
+    $('oss-count').textContent = String(tools.length);
+    $('total-stars').textContent = impact.totalStars !== null ? impact.totalStars.toLocaleString('zh-CN') : '—';
 
     const previewSize = 3;
     renderList($('recent-posts'), posts.slice(0, previewSize), '暂无已发布内容', true);
@@ -370,8 +1350,25 @@
   }
 
   const renderMonth = (monthKey) => {
+    const demoAmountCents = demo ? Math.max(0, Math.round((monthlyBaseCents * Number(sample)) / 100)) : 0;
+
+    if (months.length === 0) {
+      $('month-stage').textContent = '';
+      $('month-stage-sep').hidden = true;
+      const amount = demo ? fromCents(demoAmountCents) : 0;
+      const pct = demo ? calcPctFromCents(demoAmountCents, monthlyBaseCents) : 0;
+      const { paidCount } = renderExpenses(amount);
+      renderHero(null, amount, pct, paidCount);
+      renderIncome(null, amount);
+      renderImpact(null);
+      renderHealth(null);
+      renderTrend();
+      return;
+    }
+
     const m = months.find((x) => x.month === monthKey) || months[months.length - 1];
     selectedMonth = m.month;
+
     for (const button of monthButtons) {
       const current = button.value === selectedMonth;
       button.setAttribute('aria-pressed', String(current));
@@ -380,120 +1377,24 @@
         trigger.setAttribute('aria-label', `选择月份，当前为 ${button.textContent}`);
       }
     }
-    const amount = demo ? monthlyBase * Number(sample) / 100 : getMonthAmount(m);
-    const pct = demo ? Number(sample) : getMonthPct(m);
-    renderGauge(amount, pct);
-    renderExpenses(amount);
-    const coveredDays = monthlyBase > 0 ? Math.round((amount / monthlyBase) * 300) / 10 : 0;
-    $('cashflow-days').textContent = m.coveredDaysText || `可覆盖约 ${coveredDays} 天`;
 
-    const totalChannelAmt = (m.channels || []).reduce((s, c) => s + (Number(c.amount) || 0), 0);
-    $('channel-mix').innerHTML = (m.channels || [])
-      .map((ch) => {
-        const hasAmount = typeof ch.amount === 'number';
-        const sharePct = hasAmount
-          ? totalChannelAmt > 0
-            ? Math.round((ch.amount / totalChannelAmt) * 100)
-            : 0
-          : Number(ch.pct) || 0;
-        return `
-        <div class="channel-chip">
-          <div class="ch-name">${ch.name}</div>
-          <div class="ch-val">
-            ${hasAmount ? fmtMoney(ch.amount) : `${sharePct}%`}
-            ${hasAmount ? `<span class="ch-share">${sharePct}%</span>` : ''}
-          </div>
-        </div>
-      `;
-      })
-      .join('');
+    const stage = m.stage || m.label || '';
+    $('month-stage').textContent = stage;
+    $('month-stage-sep').hidden = !stage;
 
+    const amount = demo ? fromCents(demoAmountCents) : getMonthAmount(m);
+    const pct = demo ? calcPctFromCents(demoAmountCents, monthlyBaseCents) : getMonthPct(m);
+
+    const { paidCount } = renderExpenses(amount);
+    renderHero(m, amount, pct, paidCount);
+    renderIncome(m, amount);
     renderImpact(m);
-
-    const formatWeightChange = (w) => {
-      if (typeof w.change !== 'number' || !Number.isFinite(w.change)) return '';
-      const prefix = w.changeFrom === 'prevMonth' ? '较上月' : '较月初';
-      if (w.change === 0) return `${prefix} 持平`;
-      const sign = w.change > 0 ? '+' : '';
-      return `${prefix} ${sign}${w.change.toFixed(1)} kg`;
-    };
-
-    const weight = m.weight || { latest: null, average: null, change: null, changeFrom: null, days: 0 };
-    const hasWeight = typeof weight.latest === 'number' && Number.isFinite(weight.latest);
-    const weightDays = Number.isInteger(weight.days) && weight.days >= 1 ? weight.days : 1;
-    const weightCode = hasWeight ? 'tracked' : 'pending';
-    const weightTag = hasWeight ? `已记录 ${weightDays} 天` : '待记录';
-    const weightDetails = hasWeight
-      ? [
-          typeof weight.average === 'number' && Number.isFinite(weight.average) ? `月均 ${weight.average.toFixed(1)} kg` : '',
-          formatWeightChange(weight)
-        ].filter(Boolean).join(' · ') || '当月最新体重'
-      : '当月最新体重 · 暂未打卡';
-
-    // 3. SLA circuit-breaker lights
-    const period = healthPeriod(m.month);
-    $('health-period').textContent = period.current ? '达标天数 / 已过天数（含今天）' : '达标天数 / 已过天数';
-    const failedItems = [];
-    const slaCards = (m.sla || [])
-      .map((item) => {
-        const weekendOnly = item.key === 'family';
-        const elapsed = weekendOnly ? period.weekends : period.elapsed;
-        const st = evalSlaStatus(item, period.complete);
-        if (st.code === 'fail') failedItems.push(item.name);
-        return `
-          <div class="sla-card sla-${st.code}">
-            <div class="sla-head">
-              <span class="sla-title">
-                <i class="sla-dot ${st.code}"></i>
-                ${item.name}
-              </span>
-              <span class="sla-tag ${st.code}">${st.label}</span>
-            </div>
-            <div class="sla-value">${item.actual ?? '--'}<span> / ${elapsed} ${item.unit}</span></div>
-            <div class="sla-rule">月目标 ${item.target} ${item.unit}${weekendOnly ? ' · 仅计周六和周日' : ''}</div>
-          </div>
-        `;
-      })
-      .join('');
-    const weightCard = document.createElement('div');
-    weightCard.className = `sla-card sla-${weightCode}`;
-    const weightHead = document.createElement('div');
-    weightHead.className = 'sla-head';
-    const weightTitle = document.createElement('span');
-    weightTitle.className = 'sla-title';
-    const weightDot = document.createElement('i');
-    weightDot.className = `sla-dot ${weightCode}`;
-    weightTitle.append(weightDot, '本月体重');
-    const weightTagEl = document.createElement('span');
-    weightTagEl.className = `sla-tag ${weightCode}`;
-    weightTagEl.textContent = weightTag;
-    weightHead.append(weightTitle, weightTagEl);
-    const weightValueEl = document.createElement('div');
-    weightValueEl.className = 'sla-value';
-    const weightUnitEl = document.createElement('span');
-    weightUnitEl.textContent = ' kg';
-    weightValueEl.append(hasWeight ? weight.latest.toFixed(1) : '--', weightUnitEl);
-    const weightRuleEl = document.createElement('div');
-    weightRuleEl.className = 'sla-rule';
-    weightRuleEl.textContent = weightDetails;
-    weightCard.append(weightHead, weightValueEl, weightRuleEl);
-    $('sla-grid').innerHTML = slaCards;
-    $('sla-grid').append(weightCard);
-
-    const banner = $('circuit-banner');
-    if (failedItems.length > 0) {
-      $('circuit-banner-text').textContent = `本月「${failedItems.join('、')}」低于底线，下月减少内容产出。`;
-      banner.classList.remove('hidden');
-    } else {
-      banner.classList.add('hidden');
-    }
-
-    renderTrendChart();
+    renderHealth(m);
+    renderTrend();
   };
 
   renderMonth(selectedMonth);
-  // Restore the anchor after the asynchronous data load changes the layout.
-  if (['#posts', '#tools', '#impact', '#health', '#income', '#trend'].includes(location.hash)) {
-    $(location.hash.slice(1)).scrollIntoView();
+  if (['#posts', '#tools', '#impact', '#health', '#income', '#expenses', '#trend'].includes(location.hash)) {
+    $(location.hash.slice(1))?.scrollIntoView();
   }
 })();
