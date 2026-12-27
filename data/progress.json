@@ -159,6 +159,13 @@
           "failRatio": 0.5
         }
       ],
+      "weight": {
+        "latest": null,
+        "average": null,
+        "change": null,
+        "changeFrom": null,
+        "days": 0
+      },
       "review": {
         "summary": "先把尺子立好，再下场跑步。这个月完成个人品牌定位、EP01《家庭保险避坑》母稿与 HowToInsureBetter 开源手册，建好这个公开进度看板，不靠主观打分，用真实增量 + 客观 SLA 约束自己。",
         "done": [

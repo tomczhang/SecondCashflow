@@ -410,11 +410,31 @@
 
     renderImpact(m);
 
+    const formatWeightChange = (w) => {
+      if (typeof w.change !== 'number' || !Number.isFinite(w.change)) return '';
+      const prefix = w.changeFrom === 'prevMonth' ? '较上月' : '较月初';
+      if (w.change === 0) return `${prefix} 持平`;
+      const sign = w.change > 0 ? '+' : '';
+      return `${prefix} ${sign}${w.change.toFixed(1)} kg`;
+    };
+
+    const weight = m.weight || { latest: null, average: null, change: null, changeFrom: null, days: 0 };
+    const hasWeight = typeof weight.latest === 'number' && Number.isFinite(weight.latest);
+    const weightCode = hasWeight ? 'tracked' : 'pending';
+    const weightTag = hasWeight ? `已记录 ${weight.days || 1} 天` : '待记录';
+    const weightValue = hasWeight ? `${weight.latest.toFixed(1)}<span> kg</span>` : '--<span> kg</span>';
+    const weightDetails = hasWeight
+      ? [
+          typeof weight.average === 'number' && Number.isFinite(weight.average) ? `月均 ${weight.average.toFixed(1)} kg` : '',
+          formatWeightChange(weight)
+        ].filter(Boolean).join(' · ') || '当月最新体重'
+      : '当月最新体重 · 暂未打卡';
+
     // 3. SLA circuit-breaker lights
     const period = healthPeriod(m.month);
     $('health-period').textContent = period.current ? '达标天数 / 已过天数（含今天）' : '达标天数 / 已过天数';
     const failedItems = [];
-    $('sla-grid').innerHTML = (m.sla || [])
+    const slaCards = (m.sla || [])
       .map((item) => {
         const weekendOnly = item.key === 'family';
         const elapsed = weekendOnly ? period.weekends : period.elapsed;
@@ -435,6 +455,20 @@
         `;
       })
       .join('');
+    const weightCard = `
+      <div class="sla-card sla-${weightCode}">
+        <div class="sla-head">
+          <span class="sla-title">
+            <i class="sla-dot ${weightCode}"></i>
+            本月体重
+          </span>
+          <span class="sla-tag ${weightCode}">${weightTag}</span>
+        </div>
+        <div class="sla-value">${weightValue}</div>
+        <div class="sla-rule">${weightDetails}</div>
+      </div>
+    `;
+    $('sla-grid').innerHTML = slaCards + weightCard;
 
     const banner = $('circuit-banner');
     if (failedItems.length > 0) {

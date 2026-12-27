@@ -506,7 +506,7 @@ body {
 .sla-grid {
   margin-top: 14px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -551,6 +551,7 @@ body {
 .sla-dot.ok { background: var(--ok); }
 .sla-dot.warn { background: var(--warn); }
 .sla-dot.fail { background: var(--danger); }
+.sla-dot.tracked { background: var(--accent); }
 .sla-dot.pending { background: var(--text-muted); }
 
 .sla-tag {
@@ -563,6 +564,7 @@ body {
 .sla-tag.ok { background: var(--ok-soft); color: var(--ok); }
 .sla-tag.warn { background: var(--warn-soft); color: var(--warn); }
 .sla-tag.fail { background: var(--danger-soft); color: var(--danger); }
+.sla-tag.tracked { background: var(--accent-soft); color: var(--accent); }
 .sla-tag.pending { background: var(--surface); color: var(--text-muted); border: 1px solid var(--border); }
 
 .sla-value { margin: 4px 0; font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.4; }
@@ -644,10 +646,8 @@ body.capture-mode .dashboard > :not(.overview) { display: none; }
   #expense-list li { margin-left: 12px; }
 }
 
-@media (min-width: 801px) and (max-width: 960px) {
-  .sla-card { padding: 12px; }
-  .sla-head { gap: 4px; }
-  .sla-tag { padding-inline: 4px; }
+@media (min-width: 801px) and (max-width: 1120px) {
+  .sla-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 800px) {

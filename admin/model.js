@@ -56,9 +56,13 @@ export function validate(row) {
     numeric(row.count, 1e10);
   }
   if (type === 'health') {
-    check(row.hours != null || row.kcal != null || row.family != null, '请至少填写一项打卡数据');
+    check(row.hours != null || row.kcal != null || row.family != null || row.weight != null, '请至少填写一项打卡数据');
     if (row.hours != null) numeric(row.hours, 24, 100);
     if (row.kcal != null) numeric(row.kcal, 50000);
+    if (row.weight != null) {
+      numeric(row.weight, 300, 10);
+      check(row.weight >= 20, '体重需在 20 至 300 kg 之间');
+    }
     if (row.family != null) check(weekend(date) && typeof row.family === 'boolean', '周末才能记录陪娃');
   }
   if (type === 'posts' || type === 'tools') {
