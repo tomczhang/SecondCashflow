@@ -294,7 +294,7 @@
   };
   const fmtTrimmed = (n) => {
     const r = Math.round(n * 10) / 10;
-    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+    return Number.isInteger(r) ? r.toLocaleString('zh-CN') : r.toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   };
   const fmtCompact = (v, prefix = '') => {
     const n = Number(v) || 0;
@@ -309,7 +309,21 @@
     if (n >= 1e8) return `${prefix}${fmtTrimmed(n / 1e8)}亿`;
     if (n >= 1e4) return `${prefix}${fmtTrimmed(n / 1e4)}万`;
     if (n >= 1e3) return `${prefix}${fmtTrimmed(n / 1e3)}千`;
-    return `${prefix}${Math.round(n)}`;
+    return `${prefix}${Math.round(n).toLocaleString('zh-CN')}`;
+  };
+  // Compute clean Y-axis ticks using 1, 2, 2.5, 5 × 10^n step sizes
+  const niceAxis = (rawMax) => {
+    const target = Math.max(1, rawMax * 1.12);
+    const roughStep = target / 3;
+    const exp = Math.floor(Math.log10(Math.max(roughStep, 1e-6)));
+    const base = 10 ** exp;
+    const niceMultipliers = [1, 2, 2.5, 5, 10];
+    const mult = niceMultipliers.find((m) => m * base >= roughStep) || 10;
+    const step = Math.max(1, mult * base);
+    const count = Math.max(2, Math.ceil(target / step));
+    const max = step * count;
+    const ticks = Array.from({ length: count + 1 }, (_, i) => i * step);
+    return { step, max, ticks };
   };
   const estimateTextWidth = (str, fontSize = 11.5) => {
     let w = 0;
@@ -562,12 +576,9 @@
     }
 
     const rawMax = Math.max(cfg.target || 0, ...numericValues, 1);
-    const ceilMax = activeTrendMetric === 'cashflow'
-      ? Math.max(monthlyBase * 1.2, Math.ceil((rawMax * 1.15) / 2000) * 2000)
-      : Math.ceil((rawMax * 1.2) / 10) * 10;
-
-    const tickFractions = [0, 0.5, 1];
-    const tickLabels = tickFractions.map((f) => cfg.formatTick(Math.round(ceilMax * f)));
+    const axis = niceAxis(rawMax);
+    const ceilMax = axis.max;
+    const tickLabels = axis.ticks.map((v) => cfg.formatTick(v));
     const maxTickW = Math.max(...tickLabels.map((t) => estimateTextWidth(t, 11)));
 
     const h = 176;
@@ -588,7 +599,8 @@
     });
 
     // Horizontal gridlines & Y-axis ticks
-    tickFractions.forEach((f, i) => {
+    axis.ticks.forEach((tickVal, i) => {
+      const f = ceilMax > 0 ? tickVal / ceilMax : 0;
       const y = padT + plotH * (1 - f);
       svg.append(
         svgEl('line', {
@@ -838,7 +850,10 @@
     let paidCount = 0;
     let foundCurrent = false;
     const list = $('expense-list');
+    const stack = $('expense-stack');
+    const summaryText = $('expense-summary-text');
     list.replaceChildren();
+    stack?.replaceChildren();
 
     expenseItems.forEach((item) => {
       const cost = item.amount;
@@ -853,7 +868,29 @@
       const ratioPct = cost > 0
         ? (done ? 100 : Math.min(99, Math.floor((covered / cost) * 100)))
         : 0;
-      const badgeText = done ? '已点亮' : current ? (covered > 0 ? `进行中 ${ratioPct}%` : '下一项') : '待点亮';
+
+      // Top summary segmented bar segment (proportional to bill amount)
+      if (stack && cost > 0) {
+        const seg = el('div', {
+          className: 'expense-seg',
+          style: { flex: `${cost} 1 0` },
+          title: `${item.name}：已覆盖 ${fmtMoney(covered)} / ${fmtMoney(cost)}（${ratioPct}%）`
+        });
+        if (ratioPct > 0) {
+          seg.append(el('i', {
+            className: 'expense-seg-fill',
+            style: { width: `${ratioPct}%` }
+          }));
+        }
+        stack.append(seg);
+      }
+
+      const remaining = Math.max(0, cost - covered);
+      const badgeText = done
+        ? '已点亮'
+        : current
+          ? `还差 ${fmtMoney(remaining)}`
+          : '待点亮';
 
       const li = el('li', {
         className: `expense-item${done ? ' paid' : current ? ' current' : ''}`
@@ -874,16 +911,26 @@
         el('strong', { className: 'expense-amt num', textContent: fmtMoney(cost) })
       ]);
 
-      const bar = el('div', { className: 'expense-bar', 'aria-hidden': 'true' }, [
-        el('div', { className: 'expense-bar-fill', style: { width: `${ratioPct}%` } })
-      ]);
+      // Only the active in-progress item carries a thin 4px progress bar
+      const currBar = current
+        ? el('div', {
+            className: 'expense-curr-bar',
+            role: 'progressbar',
+            'aria-valuenow': String(ratioPct),
+            'aria-valuemin': '0',
+            'aria-valuemax': '100',
+            'aria-label': `${item.name}进度 ${ratioPct}%`
+          }, [
+            el('div', { className: 'expense-curr-fill', style: { width: `${ratioPct}%` } })
+          ])
+        : null;
 
-      const summary = el('summary', {}, [row, bar]);
+      const summary = el('summary', {}, [row, currBar]);
 
       const detail = el('div', { className: 'expense-detail' }, [
         item.desc ? el('p', { textContent: item.desc }) : null,
         el('p', {
-          textContent: `已覆盖 ${fmtMoney(covered)} · 累计目标 ${fmtMoney(cumulative)}（${fmtPct(monthlyBase > 0 ? (cumulative / monthlyBase) * 100 : 0)}）`
+          textContent: `已覆盖 ${fmtMoney(covered)}（${ratioPct}%） · 累计目标 ${fmtMoney(cumulative)}（${fmtPct(monthlyBase > 0 ? (cumulative / monthlyBase) * 100 : 0)}）`
         })
       ]);
 
@@ -891,6 +938,16 @@
       list.append(li);
     });
 
+    const cappedCovered = Math.min(amount, monthlyBase);
+    if (summaryText) {
+      summaryText.textContent = `已覆盖 ${fmtMoney(cappedCovered)} / ${fmtMoney(monthlyBase)}`;
+    }
+    if (stack) {
+      stack.setAttribute(
+        'aria-label',
+        `家庭刚性账单总进度：已覆盖 ${fmtMoney(cappedCovered)}，目标 ${fmtMoney(monthlyBase)}，已点亮 ${paidCount} / ${expenseItems.length} 项`
+      );
+    }
     $('expense-head-status').textContent = `已点亮 ${paidCount} / ${expenseItems.length} 项`;
     return { paidCount };
   }

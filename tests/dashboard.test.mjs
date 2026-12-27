@@ -304,7 +304,7 @@ async function mountDashboard(progressData, {
     'theme-icon', 'circuit-banner', 'circuit-banner-text', 'cashflow-amount',
     'cashflow-target', 'cashflow-pct', 'next-goal', 'active-channels', 'lit-bills',
     'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-legend', 'trend-chart',
-    'health-period', 'sla-grid', 'expense-list', 'expense-head-status', 'cashflow-days',
+    'health-period', 'sla-grid', 'expense-list', 'expense-head-status', 'expense-stack', 'expense-summary-text', 'cashflow-days',
     'income-stack', 'channel-mix', 'total-posts', 'total-followers', 'followers-badge',
     'oss-count', 'total-stars', 'recent-posts', 'recent-tools', 'post-list', 'tool-list'
   ].forEach(id => makeId(id));
@@ -519,6 +519,10 @@ test('P1-2 与 P1-3 目标图例独立于图表外，大额数值自适应布局
   const texts = svg.findAll(n => n.tagName === 'text').map(n => n.textContent);
   assert.ok(!texts.some(t => t.includes('目标')), '目标说明不应直接画在柱状图内部');
   assert.ok(texts.some(t => t.includes('亿')), '超过一亿应缩写为亿');
+  // 纵轴刻度使用 1/2/2.5/5 × 10^n 好看的整数步长（如 ¥5,000万 / ¥1亿 / ¥1.5亿），不出现 ¥7098.8万
+  assert.ok(texts.includes('¥5,000万'), `纵轴应包含整洁刻度 ¥5,000万，实际: ${texts.join(', ')}`);
+  assert.ok(texts.includes('¥1亿'), `纵轴应包含整洁刻度 ¥1亿，实际: ${texts.join(', ')}`);
+  assert.ok(texts.includes('¥1.5亿'), `纵轴应包含整洁刻度 ¥1.5亿，实际: ${texts.join(', ')}`);
   const titles = svg.findAll(n => n.tagName === 'title').map(n => n.textContent);
   assert.ok(titles.some(t => t.includes('¥123,456,789')), '完整数值应保留在 title 中');
 });
@@ -545,10 +549,18 @@ test('P1-4 异常 JSON 结构归一化：缺字段、空 months、负数/超 100
     }]
   });
 
-  // P2-5: 未点亮账单（699/700）向下取整最高显示 99%
-  const expenseText = malformed.byId.get('expense-list').textContent;
-  assert.match(expenseText, /进行中 99%/);
-  assert.doesNotMatch(expenseText, /进行中 100%/);
+  // P2-5: 未点亮账单（699/700）向下取整最高显示 99%，状态写「还差 ¥1」，仅正在推进项带细进度条
+  const expenseList = malformed.byId.get('expense-list');
+  const expenseText = expenseList.textContent;
+  assert.match(expenseText, /还差 ¥1/);
+  assert.match(expenseText, /已覆盖 ¥699（99%）/);
+  const currBars = expenseList.findAll(n => n.classList.contains('expense-curr-bar'));
+  assert.equal(currBars.length, 1);
+  assert.equal(currBars[0].getAttribute('aria-valuenow'), '99');
+  assert.equal(malformed.byId.get('expense-summary-text').textContent, '已覆盖 ¥699 / ¥700');
+  const segFills = malformed.byId.get('expense-stack').findAll(n => n.classList.contains('expense-seg-fill'));
+  assert.equal(segFills.length, 1);
+  assert.equal(segFills[0].style.width, '99%');
 
   // 负渠道钳制为 ¥0，超 100% 渠道钳制为 100%
   const channelText = malformed.byId.get('channel-mix').textContent;
