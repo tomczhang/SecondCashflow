@@ -72,7 +72,7 @@
 
     <main class="view dashboard">
       <section class="grid g-2 spotlight" id="overview" aria-label="家庭刚性月开销覆盖与月度趋势">
-        <article class="card hero">
+        <article class="card hero" id="hero-card">
           <svg class="silk" viewBox="0 0 640 340" preserveAspectRatio="none" aria-hidden="true">
             <path d="M-20 265 C140 190 290 315 470 215 C555 168 615 170 660 195 L660 360 L-20 360 Z" fill="rgba(255,255,255,0.22)"/>
             <path d="M-20 305 C170 235 330 340 520 255 C590 225 630 230 660 245 L660 360 L-20 360 Z" fill="rgba(255,255,255,0.16)"/>
@@ -85,7 +85,7 @@
               </span>
               <span id="hero-title">家庭刚性月开销覆盖进度</span>
             </h2>
-            <p class="total">
+            <p class="total" id="hero-total">
               <b class="num" id="cashflow-amount">¥0</b>
               <span class="total-unit">/ <span id="cashflow-target">¥10,000</span></span>
             </p>
@@ -133,6 +133,7 @@
             </div>
             <small id="trend-note"></small>
           </div>
+          <div class="chart-legend" id="trend-legend" hidden></div>
           <div class="chart-wrap" id="trend-chart"></div>
         </article>
       </section>

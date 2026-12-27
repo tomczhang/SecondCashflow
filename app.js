@@ -37,7 +37,38 @@
       svgEl('use', { href: `icons.svg#${symbolId}` })
     ]);
 
-  // Theme management: default follows prefers-color-scheme, manual toggle persists in localStorage
+  const safeHttpsUrl = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === 'https:' ? parsed.href : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const finiteNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+  // Theme management: default follows prefers-color-scheme, manual toggle persists safely
+  let memoryTheme = null;
+  const readStoredTheme = () => {
+    try {
+      const v = localStorage.getItem('sc-theme');
+      return v === 'dark' || v === 'light' ? v : memoryTheme;
+    } catch {
+      return memoryTheme;
+    }
+  };
+  const writeStoredTheme = (mode) => {
+    memoryTheme = mode;
+    try {
+      localStorage.setItem('sc-theme', mode);
+    } catch {
+      // Storage disabled or blocked; fall back to in-memory preference.
+    }
+  };
+
   const colorSchemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
   const applyTheme = (dark) => {
     const mode = dark ? 'dark' : 'light';
@@ -51,12 +82,12 @@
     }
   };
 
-  const savedTheme = localStorage.getItem('sc-theme');
+  const savedTheme = readStoredTheme();
   const initialDark = savedTheme === 'dark' ? true : savedTheme === 'light' ? false : colorSchemeMedia.matches;
   applyTheme(initialDark);
 
   colorSchemeMedia.addEventListener?.('change', (e) => {
-    const stored = localStorage.getItem('sc-theme');
+    const stored = readStoredTheme();
     if (stored !== 'dark' && stored !== 'light') {
       applyTheme(e.matches);
     }
@@ -65,7 +96,7 @@
   $('btn-theme')?.addEventListener('click', () => {
     const nextDark = document.documentElement.dataset.theme !== 'dark';
     applyTheme(nextDark);
-    localStorage.setItem('sc-theme', nextDark ? 'dark' : 'light');
+    writeStoredTheme(nextDark ? 'dark' : 'light');
   });
 
   // Top nav pill active state
@@ -87,12 +118,153 @@
   $('btn-capture')?.addEventListener('click', () => setCaptureMode(true));
   $('btn-exit-capture')?.addEventListener('click', () => setCaptureMode(false));
 
+  // Normalize public progress JSON so malformed or partial fields never crash rendering
+  function normalizeData(raw) {
+    const root = raw && typeof raw === 'object' ? raw : {};
+    const rawMeta = root.meta && typeof root.meta === 'object' ? root.meta : {};
+    const rawLinks = rawMeta.links && typeof rawMeta.links === 'object' ? rawMeta.links : {};
+    const meta = {
+      author: typeof rawMeta.author === 'string' && rawMeta.author.trim() ? rawMeta.author : '汤姆喵',
+      title: typeof rawMeta.title === 'string' ? rawMeta.title : '',
+      subtitle: typeof rawMeta.subtitle === 'string' ? rawMeta.subtitle : '',
+      tagline: typeof rawMeta.tagline === 'string' ? rawMeta.tagline : '',
+      privacyNote: typeof rawMeta.privacyNote === 'string' ? rawMeta.privacyNote : '',
+      updatedAt: typeof rawMeta.updatedAt === 'string' ? rawMeta.updatedAt : '',
+      links: {
+        insureGuide: typeof rawLinks.insureGuide === 'string' ? rawLinks.insureGuide : '',
+        github: typeof rawLinks.github === 'string' ? rawLinks.github : ''
+      }
+    };
+
+    const rawGoals = root.goals && typeof root.goals === 'object' ? root.goals : {};
+    const expenseItems = (Array.isArray(rawGoals.expenseItems) ? rawGoals.expenseItems : [])
+      .filter((item) => item && typeof item === 'object')
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : `item-${idx}`,
+        name: typeof item.name === 'string' && item.name ? item.name : '未命名账单',
+        amount: Math.max(0, finiteNum(Number(item.amount)) ?? 0),
+        desc: typeof item.desc === 'string' ? item.desc : ''
+      }));
+
+    const goals = {
+      currency: typeof rawGoals.currency === 'string' && rawGoals.currency ? rawGoals.currency : '¥',
+      city: typeof rawGoals.city === 'string' ? rawGoals.city : '',
+      monthlyBaseTarget: finiteNum(Number(rawGoals.monthlyBaseTarget)) > 0
+        ? Number(rawGoals.monthlyBaseTarget)
+        : 10000,
+      cashflowTitle: typeof rawGoals.cashflowTitle === 'string' && rawGoals.cashflowTitle
+        ? rawGoals.cashflowTitle
+        : '家庭刚性月开销覆盖进度',
+      cashflowFormula: typeof rawGoals.cashflowFormula === 'string' ? rawGoals.cashflowFormula : '',
+      expenseItems
+    };
+
+    const openSourceAssets = (Array.isArray(root.openSourceAssets) ? root.openSourceAssets : [])
+      .filter((tool) => tool && typeof tool === 'object')
+      .map((tool) => ({
+        name: typeof tool.name === 'string' ? tool.name : '未命名工具',
+        desc: typeof tool.desc === 'string' ? tool.desc : '',
+        status: typeof tool.status === 'string' ? tool.status : '',
+        url: typeof tool.url === 'string' ? tool.url : '',
+        repository: typeof tool.repository === 'string' ? tool.repository : '',
+        launchedAt: typeof tool.launchedAt === 'string' ? tool.launchedAt : ''
+      }));
+
+    const months = (Array.isArray(root.months) ? root.months : [])
+      .filter((m) => m && typeof m === 'object' && typeof m.month === 'string' && /^\d{4}-\d{2}$/.test(m.month))
+      .map((m) => {
+        const channels = (Array.isArray(m.channels) ? m.channels : [])
+          .filter((ch) => ch && typeof ch === 'object')
+          .map((ch) => {
+            const name = typeof ch.name === 'string' && ch.name ? ch.name : '未命名渠道';
+            const amt = finiteNum(ch.amount);
+            if (amt !== null) {
+              return { name, amount: Math.max(0, amt) };
+            }
+            const pct = finiteNum(ch.pct);
+            if (pct !== null) {
+              return { name, pct: clamp(pct, 0, 100) };
+            }
+            return { name, amount: 0 };
+          });
+
+        const rawImpact = m.impact && typeof m.impact === 'object' ? m.impact : {};
+        const posts = (Array.isArray(rawImpact.posts) ? rawImpact.posts : [])
+          .filter((p) => p && typeof p === 'object')
+          .map((p) => ({
+            name: typeof p.name === 'string' ? p.name : '未命名内容',
+            desc: typeof p.desc === 'string' ? p.desc : '',
+            url: typeof p.url === 'string' ? p.url : '',
+            publishedAt: typeof p.publishedAt === 'string' ? p.publishedAt : ''
+          }));
+
+        const followersVal = finiteNum(rawImpact.totalFollowers);
+        const starsVal = finiteNum(rawImpact.totalStars);
+
+        const sla = (Array.isArray(m.sla) ? m.sla : [])
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => {
+            const actualVal = finiteNum(item.actual);
+            const targetVal = finiteNum(item.target);
+            const warnVal = finiteNum(item.warnRatio);
+            const failVal = finiteNum(item.failRatio);
+            return {
+              key: typeof item.key === 'string' ? item.key : '',
+              name: typeof item.name === 'string' ? item.name : '健康指标',
+              actual: actualVal !== null && actualVal >= 0 ? actualVal : null,
+              target: targetVal !== null && targetVal >= 0 ? targetVal : 0,
+              unit: typeof item.unit === 'string' && item.unit ? item.unit : '天',
+              warnRatio: warnVal !== null ? clamp(warnVal, 0, 1) : 0.75,
+              failRatio: failVal !== null ? clamp(failVal, 0, 1) : 0.5,
+              pending: Boolean(item.pending)
+            };
+          });
+
+        const rawWeight = m.weight && typeof m.weight === 'object' ? m.weight : {};
+        const wLatest = finiteNum(rawWeight.latest);
+        const wAvg = finiteNum(rawWeight.average);
+        const wChange = finiteNum(rawWeight.change);
+        const wDays = Number.isInteger(rawWeight.days) && rawWeight.days >= 0 ? rawWeight.days : 0;
+
+        const cashflowAmt = finiteNum(m.cashflowAmount);
+        const covPct = finiteNum(m.coveragePct);
+
+        return {
+          month: m.month,
+          label: typeof m.label === 'string' ? m.label : '',
+          stage: typeof m.stage === 'string' ? m.stage : '',
+          coveredDaysText: typeof m.coveredDaysText === 'string' ? m.coveredDaysText : '',
+          cashflowAmount: cashflowAmt !== null ? Math.max(0, cashflowAmt) : null,
+          coveragePct: covPct !== null ? Math.max(0, covPct) : null,
+          channels,
+          impact: {
+            posts,
+            totalFollowers: followersVal !== null ? Math.max(0, followersVal) : null,
+            totalStars: starsVal !== null ? Math.max(0, starsVal) : null,
+            followersNote: typeof rawImpact.followersNote === 'string' ? rawImpact.followersNote : ''
+          },
+          sla,
+          weight: {
+            latest: wLatest !== null && wLatest > 0 ? wLatest : null,
+            average: wAvg !== null && wAvg > 0 ? wAvg : null,
+            change: wChange,
+            changeFrom: rawWeight.changeFrom === 'prevMonth' || rawWeight.changeFrom === 'monthStart'
+              ? rawWeight.changeFrom
+              : null,
+            days: wDays
+          }
+        };
+      });
+
+    return { meta, goals, openSourceAssets, months };
+  }
+
   // Load progress data
-  let data;
+  let rawData;
   try {
     const res = await fetch('./data/progress.json', { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    data = await res.json();
+    rawData = await res.json();
   } catch (err) {
     const box = el('div', {
       style: { maxWidth: '600px', margin: '60px auto', padding: '24px', fontFamily: 'sans-serif' }
@@ -107,35 +279,48 @@
     return;
   }
 
-  const { meta, goals, openSourceAssets, months } = data;
-  const currency = goals.currency || '¥';
-  const expenseItems = Array.isArray(goals.expenseItems) ? goals.expenseItems : [];
+  const { meta, goals, openSourceAssets, months } = normalizeData(rawData);
+  const currency = goals.currency;
+  const expenseItems = goals.expenseItems;
   const monthlyBase =
     expenseItems.length > 0
-      ? expenseItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
-      : Number(goals.monthlyBaseTarget) || 10000;
+      ? expenseItems.reduce((sum, item) => sum + item.amount, 0)
+      : goals.monthlyBaseTarget;
 
   const fmtMoney = (n) => `${currency}${Math.round(Number(n) || 0).toLocaleString('zh-CN')}`;
   const fmtPct = (v) => {
     const rounded = Math.round((Number(v) || 0) * 10) / 10;
     return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
   };
+  const fmtTrimmed = (n) => {
+    const r = Math.round(n * 10) / 10;
+    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+  };
   const fmtCompact = (v, prefix = '') => {
     const n = Number(v) || 0;
+    if (n === 0) return prefix ? `${prefix}0` : '0';
+    if (n >= 1e8) return `${prefix}${fmtTrimmed(n / 1e8)}亿`;
+    if (n >= 1e4) return `${prefix}${fmtTrimmed(n / 1e4)}万`;
+    return `${prefix}${Math.round(n).toLocaleString('zh-CN')}`;
+  };
+  const fmtTick = (v, prefix = '') => {
+    const n = Number(v) || 0;
     if (n === 0) return '0';
-    if (n >= 10000) {
-      const w = Math.round((n / 10000) * 10) / 10;
-      return `${prefix}${Number.isInteger(w) ? w : w.toFixed(1)}万`;
-    }
-    if (n >= 1000) {
-      const k = Math.round((n / 1000) * 10) / 10;
-      return `${prefix}${Number.isInteger(k) ? k : k.toFixed(1)}千`;
-    }
+    if (n >= 1e8) return `${prefix}${fmtTrimmed(n / 1e8)}亿`;
+    if (n >= 1e4) return `${prefix}${fmtTrimmed(n / 1e4)}万`;
+    if (n >= 1e3) return `${prefix}${fmtTrimmed(n / 1e3)}千`;
     return `${prefix}${Math.round(n)}`;
+  };
+  const estimateTextWidth = (str, fontSize = 11.5) => {
+    let w = 0;
+    for (const ch of String(str)) {
+      w += ch.charCodeAt(0) > 127 ? fontSize : fontSize * 0.62;
+    }
+    return w;
   };
 
   const getMonthAmount = (m) => {
-    if (typeof m.cashflowAmount === 'number' && !Number.isNaN(m.cashflowAmount)) {
+    if (typeof m.cashflowAmount === 'number') {
       return Math.max(0, m.cashflowAmount);
     }
     if (Array.isArray(m.channels) && m.channels.some((c) => typeof c.amount === 'number')) {
@@ -162,42 +347,42 @@
   }
 
   $('author').textContent = meta.author;
-  $('site-title').textContent = meta.title.replace(meta.author, '').replace(/^\s*·\s*/, '');
+  const cleanedTitle = meta.title.replace(meta.author, '').replace(/^\s*·\s*/, '');
+  $('site-title').textContent = cleanedTitle || '副业现金流进度仪表盘';
   $('site-subtitle').textContent = meta.subtitle;
   $('privacy-note').textContent = meta.privacyNote;
-  $('updated-at').textContent = `更新于 ${meta.updatedAt}`;
-  $('city').textContent = goals.city || '';
+  $('updated-at').textContent = meta.updatedAt ? `更新于 ${meta.updatedAt}` : '暂无更新日期';
+  $('city').textContent = goals.city;
   $('cashflow-formula').textContent = goals.cashflowFormula;
-  $('footer-tagline').textContent = `${meta.author} · ${meta.tagline}`;
-  if (goals.cashflowTitle) {
-    $('hero-title').textContent = goals.cashflowTitle;
-  }
+  $('footer-tagline').textContent = meta.tagline ? `${meta.author} · ${meta.tagline}` : meta.author;
+  $('hero-title').textContent = goals.cashflowTitle;
+
+  const appendSafeExternalLink = (container, rawUrl, label) => {
+    if (!rawUrl) return;
+    const safe = safeHttpsUrl(rawUrl);
+    if (safe) {
+      container.append(el('a', {
+        href: safe,
+        target: '_blank',
+        rel: 'noopener',
+        textContent: label
+      }));
+    } else {
+      container.append(el('span', { textContent: label.replace(/\s*↗$/, '') }));
+    }
+  };
 
   const footerLinks = $('footer-links');
   footerLinks.replaceChildren();
-  if (meta.links?.insureGuide) {
-    footerLinks.append(el('a', {
-      href: meta.links.insureGuide,
-      target: '_blank',
-      rel: 'noopener',
-      textContent: 'EP01 开源保险指南 ↗'
-    }));
-  }
-  if (meta.links?.github) {
-    footerLinks.append(el('a', {
-      href: meta.links.github,
-      target: '_blank',
-      rel: 'noopener',
-      textContent: 'GitHub 开源模板 ↗'
-    }));
-  }
+  appendSafeExternalLink(footerLinks, meta.links.insureGuide, 'EP01 开源保险指南 ↗');
+  appendSafeExternalLink(footerLinks, meta.links.github, 'GitHub 开源模板 ↗');
   footerLinks.append(el('a', { href: './admin/', textContent: '记录管理' }));
 
   // Month picker
   const picker = $('month-picker');
   const trigger = $('month-select');
   const menu = $('month-menu');
-  let selectedMonth = months[months.length - 1].month;
+  let selectedMonth = months.length > 0 ? months[months.length - 1].month : null;
 
   function setMenuOpen(open) {
     menu.hidden = !open;
@@ -222,24 +407,30 @@
     return button;
   });
 
-  trigger.addEventListener('click', () => setMenuOpen(menu.hidden));
-  picker.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !menu.hidden) {
-      setMenuOpen(false);
-      trigger.focus();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (menu.hidden) return setMenuOpen(true);
-      const offset = event.key === 'ArrowDown' ? 1 : -1;
-      const index = monthButtons.indexOf(event.target);
-      monthButtons[(index + offset + monthButtons.length) % monthButtons.length].focus();
-    }
-  });
-  const closeOutsidePicker = (event) => {
-    if (!menu.hidden && !picker.contains(event.target)) setMenuOpen(false);
-  };
-  document.addEventListener('pointerdown', closeOutsidePicker);
-  document.addEventListener('focusin', closeOutsidePicker);
+  if (months.length === 0) {
+    $('current-month').textContent = '暂无月份';
+    trigger.setAttribute('disabled', 'true');
+    trigger.setAttribute('aria-label', '暂无可选月份');
+  } else {
+    trigger.addEventListener('click', () => setMenuOpen(menu.hidden));
+    picker.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !menu.hidden) {
+        setMenuOpen(false);
+        trigger.focus();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (menu.hidden) return setMenuOpen(true);
+        const offset = event.key === 'ArrowDown' ? 1 : -1;
+        const index = monthButtons.indexOf(event.target);
+        monthButtons[(index + offset + monthButtons.length) % monthButtons.length].focus();
+      }
+    });
+    const closeOutsidePicker = (event) => {
+      if (!menu.hidden && !picker.contains(event.target)) setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutsidePicker);
+    document.addEventListener('focusin', closeOutsidePicker);
+  }
 
   const shanghaiDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
 
@@ -270,12 +461,8 @@
   };
 
   // Trend metric tabs (only show followers / stars when public summary data exists)
-  const hasFollowersData = months.some(
-    (m) => typeof m.impact?.totalFollowers === 'number' && Number.isFinite(m.impact.totalFollowers)
-  );
-  const hasStarsData = months.some(
-    (m) => typeof m.impact?.totalStars === 'number' && Number.isFinite(m.impact.totalStars)
-  );
+  const hasFollowersData = months.some((m) => m.impact.totalFollowers !== null);
+  const hasStarsData = months.some((m) => m.impact.totalStars !== null);
 
   let activeTrendMetric = 'cashflow';
   const trendTabButtons = Array.from(document.querySelectorAll('#trend-tabs button'));
@@ -292,7 +479,21 @@
   });
 
   const chart = $('trend-chart');
+  const trendLegend = $('trend-legend');
+
   const renderTrend = () => {
+    if (months.length === 0) {
+      $('trend-value').textContent = '—';
+      $('trend-unit').textContent = '';
+      $('trend-note').textContent = '暂无月度公开数据';
+      if (trendLegend) {
+        trendLegend.hidden = true;
+        trendLegend.replaceChildren();
+      }
+      chart.replaceChildren(el('div', { className: 'chart-empty', textContent: '暂无月度趋势数据' }));
+      return;
+    }
+
     const activeMonth = months.find((x) => x.month === selectedMonth) || months[months.length - 1];
 
     const metricConfig = {
@@ -303,9 +504,10 @@
         target: monthlyBase,
         targetLabel: `目标 ${fmtMoney(monthlyBase)}`,
         getValue: (m) => getMonthAmount(m),
-        formatHeadline: (v) => fmtMoney(v),
-        formatTick: (v) => fmtCompact(v, currency),
-        formatBar: (v) => fmtMoney(v),
+        formatHeadline: (v) => (v === null ? '—' : fmtMoney(v)),
+        formatFull: (v) => (v === null ? '暂无数据' : fmtMoney(v)),
+        formatTick: (v) => fmtTick(v, currency),
+        formatBar: (v) => fmtCompact(v, currency),
         note: `已记录 ${months.length} 个月 · 本月覆盖率 ${fmtPct(getMonthPct(activeMonth))}`
       },
       followers: {
@@ -314,9 +516,10 @@
         color: 'var(--c-sleep)',
         target: null,
         targetLabel: '',
-        getValue: (m) => (typeof m.impact?.totalFollowers === 'number' ? Math.max(0, m.impact.totalFollowers) : 0),
-        formatHeadline: (v) => Math.round(v).toLocaleString('zh-CN'),
-        formatTick: (v) => fmtCompact(v),
+        getValue: (m) => m.impact.totalFollowers,
+        formatHeadline: (v) => (v === null ? '—' : Math.round(v).toLocaleString('zh-CN')),
+        formatFull: (v) => (v === null ? '暂无数据' : `${Math.round(v).toLocaleString('zh-CN')} 粉丝`),
+        formatTick: (v) => fmtTick(v),
         formatBar: (v) => fmtCompact(v),
         note: `全平台累计 · 已记录 ${months.length} 个月`
       },
@@ -326,48 +529,67 @@
         color: 'var(--c-workout)',
         target: null,
         targetLabel: '',
-        getValue: (m) => (typeof m.impact?.totalStars === 'number' ? Math.max(0, m.impact.totalStars) : 0),
-        formatHeadline: (v) => Math.round(v).toLocaleString('zh-CN'),
-        formatTick: (v) => fmtCompact(v),
-        formatBar: (v) => Math.round(v).toLocaleString('zh-CN'),
+        getValue: (m) => m.impact.totalStars,
+        formatHeadline: (v) => (v === null ? '—' : Math.round(v).toLocaleString('zh-CN')),
+        formatFull: (v) => (v === null ? '暂无数据' : `${Math.round(v).toLocaleString('zh-CN')} Star`),
+        formatTick: (v) => fmtTick(v),
+        formatBar: (v) => fmtCompact(v),
         note: `历史月份取快照 · 已记录 ${months.length} 个月`
       }
     };
 
     const cfg = metricConfig[activeTrendMetric] || metricConfig.cashflow;
     const values = months.map((m) => cfg.getValue(m));
+    const numericValues = values.filter((v) => v !== null);
     const activeVal = cfg.getValue(activeMonth);
 
     $('trend-value').textContent = cfg.formatHeadline(activeVal);
-    $('trend-unit').textContent = cfg.unit;
-    $('trend-note').textContent = cfg.note;
+    $('trend-unit').textContent = activeVal === null ? '' : cfg.unit;
+    $('trend-note').textContent = activeVal === null ? `${cfg.note} · 当月暂无数据` : cfg.note;
 
-    const h = 172;
-    const padL = 48;
+    // Dedicated legend row outside plot area so target text never collides with bar labels
+    if (trendLegend) {
+      if (cfg.target && cfg.target > 0) {
+        trendLegend.hidden = false;
+        trendLegend.replaceChildren(
+          el('span', { className: 'chart-legend-line', 'aria-hidden': 'true' }),
+          el('span', { textContent: cfg.targetLabel })
+        );
+      } else {
+        trendLegend.hidden = true;
+        trendLegend.replaceChildren();
+      }
+    }
+
+    const rawMax = Math.max(cfg.target || 0, ...numericValues, 1);
+    const ceilMax = activeTrendMetric === 'cashflow'
+      ? Math.max(monthlyBase * 1.2, Math.ceil((rawMax * 1.15) / 2000) * 2000)
+      : Math.ceil((rawMax * 1.2) / 10) * 10;
+
+    const tickFractions = [0, 0.5, 1];
+    const tickLabels = tickFractions.map((f) => cfg.formatTick(Math.round(ceilMax * f)));
+    const maxTickW = Math.max(...tickLabels.map((t) => estimateTextWidth(t, 11)));
+
+    const h = 176;
+    const padL = Math.max(48, Math.ceil(maxTickW) + 14);
     const padR = 16;
-    const padT = 22;
+    const padT = 24;
     const padB = 28;
     const containerW = chart.clientWidth || 460;
     const w = Math.max(containerW, padL + padR + months.length * 56);
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
 
-    const rawMax = Math.max(cfg.target || 0, ...values, 1);
-    const ceilMax = activeTrendMetric === 'cashflow'
-      ? Math.max(monthlyBase * 1.2, Math.ceil(rawMax / 2000) * 2000)
-      : Math.ceil((rawMax * 1.2) / 10) * 10;
-
     const svg = svgEl('svg', {
       width: w,
       height: h,
       role: 'img',
-      'aria-label': `${cfg.label}月度柱状图，当前月 ${cfg.formatHeadline(activeVal)}`
+      'aria-label': `${cfg.label}月度柱状图，当前月 ${cfg.formatFull(activeVal)}`
     });
 
-    // Gridlines
-    [0, 0.5, 1].forEach((f) => {
+    // Horizontal gridlines & Y-axis ticks
+    tickFractions.forEach((f, i) => {
       const y = padT + plotH * (1 - f);
-      const tickVal = Math.round(ceilMax * f);
       svg.append(
         svgEl('line', {
           x1: padL,
@@ -383,12 +605,12 @@
           'text-anchor': 'end',
           'font-size': 11,
           fill: 'var(--text-3)',
-          textContent: cfg.formatTick(tickVal)
+          textContent: tickLabels[i]
         })
       );
     });
 
-    // Target dashed line for cashflow
+    // Target dashed line only (label sits cleanly in .chart-legend above the chart)
     if (cfg.target && cfg.target > 0) {
       const ty = padT + plotH * (1 - cfg.target / ceilMax);
       svg.append(
@@ -398,53 +620,122 @@
           x2: w - padR,
           y2: ty,
           stroke: 'var(--text-3)',
-          'stroke-width': 1,
+          'stroke-width': 1.2,
           'stroke-dasharray': '4 4',
-          opacity: 0.7
-        }),
-        svgEl('text', {
-          x: w - padR,
-          y: ty - 5,
-          'text-anchor': 'end',
-          'font-size': 11,
-          'font-weight': 600,
-          fill: 'var(--text-2)',
-          textContent: cfg.targetLabel
+          opacity: 0.72
         })
       );
     }
 
-    // Bars
+    // Determine bar-top label visibility to avoid adjacent overlaps
     const step = plotW / months.length;
     const activeIndex = months.findIndex((m) => m.month === selectedMonth);
     const barW = Math.min(34, Math.max(12, step * 0.44));
 
-    months.forEach((m, idx) => {
+    const barMeta = months.map((m, idx) => {
       const val = values[idx];
       const cx = padL + step * (idx + 0.5);
-      const barH = val > 0 ? Math.max(6, (val / ceilMax) * plotH) : 4;
-      const y = padT + plotH - barH;
-      const isActive = idx === activeIndex;
+      const label = val === null ? '—' : cfg.formatBar(val);
+      const labelW = estimateTextWidth(label, 11.5);
+      return { idx, m, val, cx, label, labelW };
+    });
 
-      const g = svgEl('g', {}, [
-        svgEl('rect', {
-          x: cx - barW / 2,
-          y,
-          width: barW,
-          height: barH,
-          rx: Math.min(8, barW / 2),
-          fill: cfg.color,
-          opacity: isActive ? 1 : 0.45
-        }),
-        svgEl('text', {
-          x: cx,
-          y: y - 6,
-          'text-anchor': 'middle',
-          'font-size': 11.5,
-          'font-weight': isActive ? 700 : 500,
-          fill: isActive ? 'var(--text)' : 'var(--text-3)',
-          textContent: cfg.formatBar(val)
-        }),
+    let hasOverlap = false;
+    for (let i = 1; i < barMeta.length; i++) {
+      const prev = barMeta[i - 1];
+      const curr = barMeta[i];
+      if (prev.cx + prev.labelW / 2 + 6 > curr.cx - curr.labelW / 2) {
+        hasOverlap = true;
+        break;
+      }
+    }
+
+    const visibleLabelIndices = new Set();
+    if (!hasOverlap) {
+      barMeta.forEach((b) => visibleLabelIndices.add(b.idx));
+    } else {
+      const nonNull = barMeta.filter((b) => b.val !== null);
+      if (nonNull.length > 0) {
+        const first = nonNull[0];
+        const last = nonNull[nonNull.length - 1];
+        let maxBar = nonNull[0];
+        for (const b of nonNull) {
+          if (b.val > maxBar.val) maxBar = b;
+        }
+        visibleLabelIndices.add(maxBar.idx);
+        const fitsWith = (candidate, existingIdx) => {
+          const ex = barMeta[existingIdx];
+          return Math.abs(candidate.cx - ex.cx) >= (candidate.labelW + ex.labelW) / 2 + 6;
+        };
+        if (fitsWith(first, maxBar.idx)) visibleLabelIndices.add(first.idx);
+        if (
+          last.idx !== first.idx
+          && fitsWith(last, maxBar.idx)
+          && (!visibleLabelIndices.has(first.idx) || fitsWith(last, first.idx))
+        ) {
+          visibleLabelIndices.add(last.idx);
+        }
+      }
+      // Keep missing-month dash markers visible if they don't collide with kept numeric labels
+      barMeta.filter((b) => b.val === null).forEach((b) => {
+        const collides = Array.from(visibleLabelIndices).some((idx) => {
+          const ex = barMeta[idx];
+          return Math.abs(b.cx - ex.cx) < (b.labelW + ex.labelW) / 2 + 4;
+        });
+        if (!collides) visibleLabelIndices.add(b.idx);
+      });
+    }
+
+    barMeta.forEach(({ idx, m, val, cx, label }) => {
+      const isActive = idx === activeIndex;
+      const children = [
+        svgEl('title', { textContent: `${m.month}：${cfg.formatFull(val)}` })
+      ];
+
+      if (val === null) {
+        // Missing month: no bar rect, render muted dash above baseline
+        if (visibleLabelIndices.has(idx)) {
+          children.push(
+            svgEl('text', {
+              x: cx,
+              y: padT + plotH - 8,
+              'text-anchor': 'middle',
+              'font-size': 12,
+              fill: 'var(--text-3)',
+              textContent: '—'
+            })
+          );
+        }
+      } else {
+        const barH = val > 0 ? Math.max(6, (val / ceilMax) * plotH) : 4;
+        const y = padT + plotH - barH;
+        children.push(
+          svgEl('rect', {
+            x: cx - barW / 2,
+            y,
+            width: barW,
+            height: barH,
+            rx: Math.min(8, barW / 2),
+            fill: cfg.color,
+            opacity: isActive ? 1 : 0.45
+          })
+        );
+        if (visibleLabelIndices.has(idx)) {
+          children.push(
+            svgEl('text', {
+              x: cx,
+              y: y - 6,
+              'text-anchor': 'middle',
+              'font-size': 11.5,
+              'font-weight': isActive ? 700 : 500,
+              fill: isActive ? 'var(--text)' : 'var(--text-3)',
+              textContent: label
+            })
+          );
+        }
+      }
+
+      children.push(
         svgEl('text', {
           x: cx,
           y: h - 8,
@@ -454,8 +745,9 @@
           'font-weight': isActive ? 600 : 400,
           textContent: m.month.slice(2)
         })
-      ]);
-      svg.append(g);
+      );
+
+      svg.append(svgEl('g', {}, children));
     });
 
     chart.replaceChildren(svg);
@@ -468,7 +760,7 @@
     new ResizeObserver(renderTrend).observe(chart);
   }
 
-  // Hero Ring animation
+  // Hero Ring animation & adaptive sizing
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const ringProgress = $('ring-progress');
   let ringAnim;
@@ -476,16 +768,37 @@
 
   function renderHero(m, amount, pct, paidCount) {
     const capped = Math.min(100, Math.max(0, pct));
-    $('cashflow-amount').textContent = fmtMoney(amount);
+    const amountText = fmtMoney(amount);
+    const pctText = fmtPct(pct);
+
+    const amtEl = $('cashflow-amount');
+    amtEl.textContent = amountText;
     $('cashflow-target').textContent = fmtMoney(monthlyBase);
-    $('cashflow-pct').textContent = fmtPct(pct);
+
+    // Adaptive sizing for large amounts & stacked hero layout when amount is very wide
+    const heroCard = $('hero-card');
+    const heroTotal = $('hero-total');
+    if (heroCard) heroCard.classList.toggle('hero-wide', amountText.length >= 10);
+    if (heroTotal) {
+      heroTotal.classList.toggle('total-md', amountText.length >= 7 && amountText.length <= 9);
+      heroTotal.classList.toggle('total-lg', amountText.length >= 10 && amountText.length <= 12);
+      heroTotal.classList.toggle('total-xl', amountText.length >= 13);
+    }
+
+    const pctEl = $('cashflow-pct');
+    pctEl.textContent = pctText;
+    pctEl.classList.toggle('pct-md', pctText.length >= 5 && pctText.length <= 6);
+    pctEl.classList.toggle('pct-sm', pctText.length >= 7 && pctText.length <= 8);
+    pctEl.classList.toggle('pct-xs', pctText.length >= 9);
 
     const surplus = amount > monthlyBase ? `，结余 ${fmtMoney(amount - monthlyBase)}` : '';
-    $('next-goal').textContent = amount >= monthlyBase
-      ? `已覆盖 ${fmtMoney(monthlyBase)} 刚性底盘${surplus}`
-      : `距 ${fmtMoney(monthlyBase)} 底盘还差 ${fmtMoney(monthlyBase - amount)}`;
+    $('next-goal').textContent = !m
+      ? '暂无月度公开记录'
+      : amount >= monthlyBase
+        ? `已覆盖 ${fmtMoney(monthlyBase)} 刚性底盘${surplus}`
+        : `距 ${fmtMoney(monthlyBase)} 底盘还差 ${fmtMoney(monthlyBase - amount)}`;
 
-    const activeChannels = Array.isArray(m.channels)
+    const activeChannels = m && Array.isArray(m.channels)
       ? m.channels.filter((c) => (Number(c.amount) || 0) > 0).length
       : 0;
     $('active-channels').textContent = demo ? '模拟' : String(activeChannels);
@@ -493,7 +806,7 @@
 
     $('ring-svg').setAttribute(
       'aria-label',
-      `家庭刚性月开销覆盖率 ${fmtPct(pct)}，当前 ${fmtMoney(amount)}，目标 ${fmtMoney(monthlyBase)}`
+      `家庭刚性月开销覆盖率 ${pctText}，当前 ${amountText}，目标 ${fmtMoney(monthlyBase)}`
     );
 
     ringAnim?.cancel();
@@ -528,7 +841,7 @@
     list.replaceChildren();
 
     expenseItems.forEach((item) => {
-      const cost = Number(item.amount) || 0;
+      const cost = item.amount;
       const covered = Math.min(cost, Math.max(0, amount - cumulative));
       cumulative += cost;
       const done = cost > 0 && covered >= cost;
@@ -536,7 +849,10 @@
       if (done) paidCount++;
       if (current) foundCurrent = true;
 
-      const ratioPct = cost > 0 ? Math.min(100, Math.round((covered / cost) * 100)) : 0;
+      // Floor progress and cap unlit items at 99% so an unlit bill never displays 100%
+      const ratioPct = cost > 0
+        ? (done ? 100 : Math.min(99, Math.floor((covered / cost) * 100)))
+        : 0;
       const badgeText = done ? '已点亮' : current ? (covered > 0 ? `进行中 ${ratioPct}%` : '下一项') : '待点亮';
 
       const li = el('li', {
@@ -567,7 +883,7 @@
       const detail = el('div', { className: 'expense-detail' }, [
         item.desc ? el('p', { textContent: item.desc }) : null,
         el('p', {
-          textContent: `已覆盖 ${fmtMoney(covered)} · 累计目标 ${fmtMoney(cumulative)}（${fmtPct((cumulative / monthlyBase) * 100)}）`
+          textContent: `已覆盖 ${fmtMoney(covered)} · 累计目标 ${fmtMoney(cumulative)}（${fmtPct(monthlyBase > 0 ? (cumulative / monthlyBase) * 100 : 0)}）`
         })
       ]);
 
@@ -583,27 +899,40 @@
   const channelColors = ['var(--c-steps)', 'var(--c-sleep)', 'var(--c-oxygen)', 'var(--c-body)'];
 
   function renderIncome(m, amount) {
+    const stack = $('income-stack');
+    const mix = $('channel-mix');
+    stack.replaceChildren();
+    mix.replaceChildren();
+
+    if (!m) {
+      $('cashflow-days').textContent = '暂无收入来源记录';
+      stack.setAttribute('aria-label', '暂无收入来源数据');
+      mix.append(el('p', { className: 'empty-list', textContent: '暂无月度收入来源记录' }));
+      return;
+    }
+
     const coveredDays = monthlyBase > 0 ? Math.round((amount / monthlyBase) * 300) / 10 : 0;
     $('cashflow-days').textContent = m.coveredDaysText || `按当前进度可覆盖约 ${coveredDays} 天家庭开销`;
 
-    const channels = Array.isArray(m.channels) ? m.channels : [];
-    const totalChannelAmt = channels.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+    const channels = m.channels;
+    if (channels.length === 0) {
+      stack.setAttribute('aria-label', '暂无收入来源数据');
+      mix.append(el('p', { className: 'empty-list', textContent: '本月暂无渠道明细' }));
+      return;
+    }
 
-    const stack = $('income-stack');
-    stack.replaceChildren();
-    const mix = $('channel-mix');
-    mix.replaceChildren();
-
+    const totalChannelAmt = channels.reduce((s, c) => s + (typeof c.amount === 'number' ? Math.max(0, c.amount) : 0), 0);
     const summaryParts = [];
 
     channels.forEach((ch, idx) => {
       const color = channelColors[idx % channelColors.length];
       const hasAmount = typeof ch.amount === 'number';
+      const safeAmt = hasAmount ? Math.max(0, ch.amount) : 0;
       const sharePct = hasAmount
         ? totalChannelAmt > 0
-          ? Math.round((ch.amount / totalChannelAmt) * 100)
+          ? clamp(Math.round((safeAmt / totalChannelAmt) * 100), 0, 100)
           : 0
-        : Number(ch.pct) || 0;
+        : clamp(Math.round(Number(ch.pct) || 0), 0, 100);
 
       summaryParts.push(`${ch.name} ${sharePct}%`);
 
@@ -620,7 +949,7 @@
           el('span', { textContent: ch.name })
         ]),
         el('div', { className: 'ch-val' }, [
-          el('b', { className: 'num', textContent: hasAmount ? fmtMoney(ch.amount) : `${sharePct}%` }),
+          el('b', { className: 'num', textContent: hasAmount ? fmtMoney(safeAmt) : `${sharePct}%` }),
           hasAmount ? el('span', { className: 'ch-share num', textContent: `${sharePct}%` }) : null
         ])
       ]);
@@ -702,7 +1031,6 @@
         svgEl('path', { d: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z' })
       ]);
     }
-    // weight
     return svgEl('svg', attrs, [
       svgEl('rect', { x: 3, y: 4, width: 18, height: 16, rx: 4 }),
       svgEl('path', { d: 'M8 10a4 4 0 0 1 8 0' }),
@@ -735,14 +1063,24 @@
   };
 
   function renderHealth(m) {
+    const grid = $('sla-grid');
+    grid.replaceChildren();
+
+    if (!m) {
+      $('health-period').textContent = '暂无月度记录';
+      grid.append(el('article', { className: 'card metric' }, [
+        el('p', { className: 'metric-foot', textContent: '暂无健康与陪伴记录' })
+      ]));
+      $('circuit-banner').classList.add('hidden');
+      return;
+    }
+
     const period = healthPeriod(m.month);
     $('health-period').textContent = period.current ? '达标天数 / 已过天数（含今天）' : '达标天数 / 已过天数';
 
-    const grid = $('sla-grid');
-    grid.replaceChildren();
     const failedItems = [];
 
-    (m.sla || []).forEach((item) => {
+    m.sla.forEach((item) => {
       const weekendOnly = item.key === 'family';
       const elapsed = weekendOnly ? period.weekends : period.elapsed;
       const st = evalSlaStatus(item, period.complete);
@@ -750,7 +1088,7 @@
 
       const color = slaColorMap[item.key] || 'var(--accent)';
       const monthlySeries = months.map((mo) => {
-        const entry = (mo.sla || []).find((s) => s.key === item.key);
+        const entry = mo.sla.find((s) => s.key === item.key);
         return entry ? entry.actual : null;
       });
       const spark = buildMonthlySparkline(monthlySeries, color, item.name);
@@ -768,7 +1106,7 @@
         ]),
         el('div', { className: 'metric-body' }, [
           el('div', { className: 'metric-val' }, [
-            el('b', { className: 'num', textContent: item.actual ?? '--' }),
+            el('b', { className: 'num', textContent: item.actual !== null ? String(item.actual) : '--' }),
             el('span', { textContent: `/ ${elapsed} ${item.unit}` })
           ]),
           spark
@@ -782,22 +1120,20 @@
     });
 
     // 4th card: Weight
-    const weight = m.weight || { latest: null, average: null, change: null, changeFrom: null, days: 0 };
-    const hasWeight = typeof weight.latest === 'number' && Number.isFinite(weight.latest);
-    const weightDays = Number.isInteger(weight.days) && weight.days >= 1 ? weight.days : 1;
+    const weight = m.weight;
+    const hasWeight = weight.latest !== null;
+    const weightDays = weight.days >= 1 ? weight.days : 1;
     const weightCode = hasWeight ? 'tracked' : 'pending';
     const weightTag = hasWeight ? `已记录 ${weightDays} 天` : '待记录';
     const changeText = formatWeightChange(weight);
     const weightDetails = hasWeight
       ? [
-          typeof weight.average === 'number' && Number.isFinite(weight.average)
-            ? `月均 ${weight.average.toFixed(1)} kg`
-            : '',
+          weight.average !== null ? `月均 ${weight.average.toFixed(1)} kg` : '',
           changeText
         ].filter(Boolean).join(' · ') || '当月最新体重'
       : '当月最新体重 · 暂未打卡';
 
-    const weightSeries = months.map((mo) => mo.weight?.latest ?? null);
+    const weightSeries = months.map((mo) => mo.weight.latest);
     const weightSpark = buildMonthlySparkline(weightSeries, slaColorMap.weight, '月度体重');
 
     const weightCard = el('article', {
@@ -844,8 +1180,9 @@
       if (entry.date) {
         row.append(el('time', { datetime: entry.date, textContent: entry.date.replaceAll('-', '.') }));
       }
-      if (entry.url) {
-        row.append(el('a', { href: entry.url, target: '_blank', rel: 'noopener', textContent: entry.name }));
+      const safeUrl = safeHttpsUrl(entry.url);
+      if (safeUrl) {
+        row.append(el('a', { href: safeUrl, target: '_blank', rel: 'noopener', textContent: entry.name }));
       } else {
         row.append(el('strong', { textContent: entry.name }));
       }
@@ -853,36 +1190,43 @@
         row.append(el('p', { textContent: entry.desc }));
       }
       if (!compact && entry.repository) {
-        row.append(el('a', {
-          href: entry.repository,
-          target: '_blank',
-          rel: 'noopener',
-          textContent: 'GitHub 仓库'
-        }));
+        const safeRepo = safeHttpsUrl(entry.repository);
+        if (safeRepo) {
+          row.append(el('a', {
+            href: safeRepo,
+            target: '_blank',
+            rel: 'noopener',
+            textContent: 'GitHub 仓库'
+          }));
+        } else {
+          row.append(el('span', { textContent: 'GitHub 仓库' }));
+        }
       }
       list.append(row);
     }
   }
 
   function renderImpact(month) {
-    const impact = month.impact || {};
+    const impact = month ? month.impact : { totalFollowers: null, totalStars: null, followersNote: '' };
     const newestFirst = (a, b) => b.date.localeCompare(a.date);
-    const posts = months
-      .filter((m) => m.month <= month.month)
-      .flatMap((m) => (m.impact?.posts || []).map((post) => ({
-        ...post, date: post.publishedAt || m.month
-      })))
-      .reverse().sort(newestFirst);
+    const posts = month
+      ? months
+          .filter((m) => m.month <= month.month)
+          .flatMap((m) => m.impact.posts.map((post) => ({
+            ...post, date: post.publishedAt || m.month
+          })))
+          .reverse().sort(newestFirst)
+      : [];
     const tools = openSourceAssets
-      .filter((tool) => tool.status === 'live' && (!tool.launchedAt || tool.launchedAt.slice(0, 7) <= month.month))
+      .filter((tool) => tool.status === 'live' && (!month || !tool.launchedAt || tool.launchedAt.slice(0, 7) <= month.month))
       .map((tool) => ({ ...tool, date: tool.launchedAt || '' }))
       .reverse().sort(newestFirst);
 
     $('total-posts').textContent = posts.length.toLocaleString('zh-CN');
-    $('total-followers').textContent = impact.totalFollowers?.toLocaleString('zh-CN') ?? '—';
+    $('total-followers').textContent = impact.totalFollowers !== null ? impact.totalFollowers.toLocaleString('zh-CN') : '—';
     $('followers-badge').title = impact.followersNote || '全平台累计';
     $('oss-count').textContent = String(tools.length);
-    $('total-stars').textContent = impact.totalStars?.toLocaleString('zh-CN') ?? '—';
+    $('total-stars').textContent = impact.totalStars !== null ? impact.totalStars.toLocaleString('zh-CN') : '—';
 
     const previewSize = 3;
     renderList($('recent-posts'), posts.slice(0, previewSize), '暂无已发布内容', true);
@@ -892,6 +1236,20 @@
   }
 
   const renderMonth = (monthKey) => {
+    if (months.length === 0) {
+      $('month-stage').textContent = '';
+      $('month-stage-sep').hidden = true;
+      const amount = demo ? (monthlyBase * Number(sample)) / 100 : 0;
+      const pct = demo ? Number(sample) : 0;
+      const { paidCount } = renderExpenses(amount);
+      renderHero(null, amount, pct, paidCount);
+      renderIncome(null, amount);
+      renderImpact(null);
+      renderHealth(null);
+      renderTrend();
+      return;
+    }
+
     const m = months.find((x) => x.month === monthKey) || months[months.length - 1];
     selectedMonth = m.month;
 

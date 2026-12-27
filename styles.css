@@ -91,19 +91,6 @@
     radial-gradient(ellipse at 90% 90%, #103740, transparent 42%);
 }
 
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :root, :root[data-theme] {
-    --panel: var(--surface);
-    --glass: var(--surface);
-    --lens: var(--surface-3);
-    --glow: none;
-  }
-  .nav-dock, .glass, .popover-menu {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -276,8 +263,9 @@ svg { display: block; }
   box-shadow: var(--bevel), 0 2px 6px rgba(23, 39, 72, .11);
 }
 :root[data-theme="dark"] .nav-dock a[aria-current="true"] {
-  background: color-mix(in srgb, var(--surface-3) 84%, var(--accent) 16%);
-  color: #ffb387;
+  background: #2c3347;
+  color: #ffd4b8;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 2px 8px rgba(0, 0, 0, .35);
 }
 
 .utilities {
@@ -527,7 +515,8 @@ svg { display: block; }
 .chip-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .chip-down { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .chip-accent { color: var(--accent); background: var(--accent-soft); }
-.chip-tracked { color: var(--c-body); background: color-mix(in srgb, var(--c-body) 14%, transparent); }
+.chip-tracked { color: var(--good); background: color-mix(in srgb, var(--c-body) 14%, transparent); }
+:root[data-theme="dark"] .chip-tracked { color: var(--c-body); }
 
 .seg {
   display: inline-flex;
@@ -558,8 +547,9 @@ svg { display: block; }
   box-shadow: var(--bevel), 0 2px 6px rgba(23, 39, 72, .12);
 }
 :root[data-theme="dark"] .seg button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--surface-3) 86%, var(--accent) 14%);
-  color: #ffb387;
+  background: #2c3347;
+  color: #ffd4b8;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 2px 6px rgba(0, 0, 0, .35);
 }
 
 /* ---------- Hero Card ---------- */
@@ -619,6 +609,15 @@ svg { display: block; }
 :root[data-theme="dark"] .hero-ico { background: rgba(255, 255, 255, .12); }
 .hero-ico svg { width: 16px; height: 16px; }
 
+.hero.hero-wide {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.hero.hero-wide .ring {
+  justify-self: center;
+  max-width: 196px;
+}
+
 .total {
   margin: 14px 0 6px;
   display: flex;
@@ -628,10 +627,14 @@ svg { display: block; }
   line-height: 1.08;
 }
 .total b {
-  font-size: clamp(38px, 4.4vw, 56px);
+  font-size: clamp(36px, 4.1vw, 52px);
   font-weight: 700;
   letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
 }
+.total.total-md b { font-size: clamp(30px, 3.4vw, 44px); }
+.total.total-lg b { font-size: clamp(26px, 2.9vw, 38px); }
+.total.total-xl b { font-size: clamp(22px, 2.4vw, 32px); }
 .total-unit {
   font-size: 14.5px;
   font-weight: 550;
@@ -689,14 +692,21 @@ svg { display: block; }
   inset: 0;
   display: grid;
   place-content: center;
+  justify-items: center;
   text-align: center;
   line-height: 1.25;
+  padding: 18%;
 }
 .ring-in b {
-  font-size: clamp(24px, 16.5cqw, 36px);
+  font-size: clamp(22px, 16cqw, 34px);
   font-weight: 700;
   letter-spacing: -0.045em;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
+.ring-in b.pct-md { font-size: clamp(17px, 12cqw, 25px); }
+.ring-in b.pct-sm { font-size: clamp(14px, 9.2cqw, 19px); }
+.ring-in b.pct-xs { font-size: clamp(11.5px, 7.2cqw, 15px); letter-spacing: -0.03em; }
 .ring-in span {
   margin-top: 3px;
   font-size: clamp(11px, 6.2cqw, 13px);
@@ -740,10 +750,32 @@ svg { display: block; }
   font-size: 12.5px;
   color: var(--text-3);
 }
+.chart-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.chart-legend-line {
+  display: inline-block;
+  width: 18px;
+  border-top: 1.5px dashed var(--text-3);
+}
 .chart-wrap {
   flex: 1;
   min-height: 168px;
   overflow-x: auto;
+}
+.chart-empty {
+  display: grid;
+  place-items: center;
+  min-height: 168px;
+  color: var(--text-3);
+  font-size: 13px;
 }
 .chart-wrap svg { display: block; }
 
@@ -953,6 +985,9 @@ svg { display: block; }
 }
 
 /* ---------- Income Sources Breakdown ---------- */
+.finance-grid {
+  align-items: start;
+}
 .income-card {
   display: flex;
   flex-direction: column;
@@ -1020,8 +1055,9 @@ svg { display: block; }
 }
 
 .income-notes {
-  margin-top: auto;
-  padding-top: 18px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1247,4 +1283,17 @@ body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
 
   .channel-mix { grid-template-columns: minmax(0, 1fr); }
   .expense-detail { padding-left: 14px; }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root, :root[data-theme] {
+    --panel: var(--surface);
+    --glass: var(--surface);
+    --lens: var(--surface-3);
+    --glow: none;
+  }
+  .nav-dock, .glass, .popover-menu {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }

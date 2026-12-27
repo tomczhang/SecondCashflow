@@ -189,6 +189,7 @@ async function mountDashboard(progressData, {
   prefersDark = false,
   reducedMotion = false,
   storedTheme = null,
+  disableStorage = false,
   search = '',
   hostname = 'localhost'
 } = {}) {
@@ -297,12 +298,12 @@ async function mountDashboard(progressData, {
 
   [
     'author', 'site-title', 'site-subtitle', 'privacy-note', 'updated-at', 'city',
-    'cashflow-formula', 'footer-tagline', 'hero-title', 'footer-links', 'demo-notice',
+    'cashflow-formula', 'footer-tagline', 'hero-title', 'hero-card', 'hero-total', 'footer-links', 'demo-notice',
     'month-picker', 'month-select', 'month-menu', 'month-count', 'current-month',
     'month-stage', 'month-stage-sep', 'btn-capture', 'btn-exit-capture', 'btn-theme',
     'theme-icon', 'circuit-banner', 'circuit-banner-text', 'cashflow-amount',
     'cashflow-target', 'cashflow-pct', 'next-goal', 'active-channels', 'lit-bills',
-    'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-chart',
+    'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-legend', 'trend-chart',
     'health-period', 'sla-grid', 'expense-list', 'expense-head-status', 'cashflow-days',
     'income-stack', 'channel-mix', 'total-posts', 'total-followers', 'followers-badge',
     'oss-count', 'total-stars', 'recent-posts', 'recent-tools', 'post-list', 'tool-list'
@@ -318,10 +319,15 @@ async function mountDashboard(progressData, {
 
   const store = new Map();
   if (storedTheme !== null) store.set('sc-theme', storedTheme);
-  const localStorage = {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => store.set(k, String(v))
-  };
+  const localStorage = disableStorage
+    ? {
+        getItem: () => { throw new Error('SecurityError'); },
+        setItem: () => { throw new Error('SecurityError'); }
+      }
+    : {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v))
+      };
 
   const documentElement = new FakeNode('html');
   const body = new FakeNode('body');
@@ -348,6 +354,7 @@ async function mountDashboard(progressData, {
     document,
     localStorage,
     location: { search, hostname, hash: '' },
+    URL,
     URLSearchParams,
     Intl,
     fetch: async () => ({ ok: true, status: 200, json: async () => progressData })
@@ -472,4 +479,100 @@ test('健康小卡：单月数据不画折线，多月汇总才画折线；体�
   assert.match(multiWeightText, /较上月 -0\.6 kg/);
   assert.equal(multi.trendTabs[1].hidden, false);
   assert.equal(multi.trendTabs[2].hidden, false);
+});
+
+test('P1-1 缺失历史 Star/粉丝保留 null 语义不画柱子，真正 0 照常绘制', async () => {
+  const gapData = {
+    ...sampleBase,
+    months: [
+      { month: '2026-10', cashflowAmount: 0, channels: [], impact: { posts: [], totalStars: 0, totalFollowers: 100 }, sla: [], weight: {} },
+      { month: '2026-11', cashflowAmount: 1000, channels: [], impact: { posts: [], totalStars: null, totalFollowers: null }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 2000, channels: [], impact: { posts: [], totalStars: 15, totalFollowers: 200 }, sla: [], weight: {} }
+    ]
+  };
+  const mounted = await mountDashboard(gapData);
+  mounted.trendTabs[2].click(); // switch to Star
+  const svg = mounted.byId.get('trend-chart').children[0];
+  const rects = svg.findAll(n => n.tagName === 'rect');
+  assert.equal(rects.length, 2); // only 2026-10 (0) and 2026-12 (15); 2026-11 (null) has no rect
+  const texts = svg.findAll(n => n.tagName === 'text').map(n => n.textContent);
+  assert.ok(texts.includes('—'));
+  assert.ok(texts.includes('0'));
+  assert.ok(texts.includes('15'));
+});
+
+test('P1-2 与 P1-3 目标图例独立于图表外，大额数值自适应布局、缩写与防重叠', async () => {
+  const largeData = {
+    ...sampleBase,
+    months: [
+      { month: '2026-11', cashflowAmount: 123456789, channels: [{ name: '平台激励', amount: 123456789 }], impact: { posts: [] }, sla: [], weight: {} },
+      { month: '2026-12', cashflowAmount: 123456789, channels: [{ name: '平台激励', amount: 123456789 }], impact: { posts: [] }, sla: [], weight: {} }
+    ]
+  };
+  const mounted = await mountDashboard(largeData);
+  assert.equal(mounted.byId.get('hero-card').classList.contains('hero-wide'), true);
+  assert.equal(mounted.byId.get('cashflow-pct').classList.contains('pct-xs'), true);
+  assert.equal(mounted.byId.get('trend-legend').hidden, false);
+  assert.match(mounted.byId.get('trend-legend').textContent, /目标 ¥10,000/);
+
+  const svg = mounted.byId.get('trend-chart').children[0];
+  const texts = svg.findAll(n => n.tagName === 'text').map(n => n.textContent);
+  assert.ok(!texts.some(t => t.includes('目标')), '目标说明不应直接画在柱状图内部');
+  assert.ok(texts.some(t => t.includes('亿')), '超过一亿应缩写为亿');
+  const titles = svg.findAll(n => n.tagName === 'title').map(n => n.textContent);
+  assert.ok(titles.some(t => t.includes('¥123,456,789')), '完整数值应保留在 title 中');
+});
+
+test('P1-4 异常 JSON 结构归一化：缺字段、空 months、负数/超 100% 渠道、非法健康值均不中断', async () => {
+  // 空 months 明确展示空状态
+  const emptyMonths = await mountDashboard({ meta: {}, goals: {}, months: [] });
+  assert.equal(emptyMonths.byId.get('current-month').textContent, '暂无月份');
+  assert.match(emptyMonths.byId.get('next-goal').textContent, /暂无/);
+  assert.match(emptyMonths.byId.get('trend-chart').textContent, /暂无/);
+  assert.match(emptyMonths.byId.get('sla-grid').textContent, /暂无/);
+
+  // 缺 openSourceAssets / meta.title，channels 含 null/负数/超 100%，sla 含非法字符串
+  const malformed = await mountDashboard({
+    meta: { author: '测试' },
+    goals: { expenseItems: [{ id: 'utilities', name: '水电', amount: 700 }] },
+    months: [{
+      month: '2026-12',
+      cashflowAmount: 699,
+      channels: [null, { name: '负渠道', amount: -500 }, { name: '超百渠道', pct: 180 }],
+      impact: { posts: [{ name: '危险链接', url: 'javascript:alert(1)' }] },
+      sla: [{ key: 'sleep', name: '睡眠超过 7 小时', actual: 'not-a-number', target: 25, unit: '天' }],
+      weight: { latest: 'bad', average: 'bad', change: 'bad', days: -1 }
+    }]
+  });
+
+  // P2-5: 未点亮账单（699/700）向下取整最高显示 99%
+  const expenseText = malformed.byId.get('expense-list').textContent;
+  assert.match(expenseText, /进行中 99%/);
+  assert.doesNotMatch(expenseText, /进行中 100%/);
+
+  // 负渠道钳制为 ¥0，超 100% 渠道钳制为 100%
+  const channelText = malformed.byId.get('channel-mix').textContent;
+  assert.match(channelText, /负渠道¥0/);
+  assert.match(channelText, /超百渠道100%/);
+
+  // 非法健康值显示待记录，无 NaN
+  const healthText = malformed.byId.get('sla-grid').textContent;
+  assert.match(healthText, /待记录/);
+  assert.doesNotMatch(healthText, /NaN/);
+
+  // P2-8: 非 https 链接降级为纯文本（无 <a>）
+  const recentPostLinks = malformed.byId.get('recent-posts').findAll(n => n.tagName === 'a');
+  assert.equal(recentPostLinks.length, 0);
+  assert.match(malformed.byId.get('recent-posts').textContent, /危险链接/);
+});
+
+test('P2-10 禁用 localStorage 时不中断初始化，跟随系统主题并在内存中切换', async () => {
+  const data = {
+    ...sampleBase,
+    months: [{ month: '2026-12', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
+  };
+  const mounted = await mountDashboard(data, { prefersDark: true, disableStorage: true });
+  assert.equal(mounted.documentElement.dataset.theme, 'dark');
+  mounted.byId.get('btn-theme').click();
+  assert.equal(mounted.documentElement.dataset.theme, 'light');
 });
