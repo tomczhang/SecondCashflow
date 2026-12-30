@@ -140,8 +140,10 @@ test('发布白名单、仓库去重、历史 Star 快照、私有数据过滤',
   assert.deepEqual((await readdir(dir)).sort(), ['admin', 'app.js', 'data', 'icons.svg', 'index.html', 'styles.css']);
   assert.deepEqual(await readdir(join(dir, 'data')), ['progress.json']);
   const body = await readFile(join(dir, 'data/progress.json'), 'utf8');
-  assert.doesNotMatch(body, /PRIVATE|2027-01-02|8\.95|789|review|planned/);
+  assert.doesNotMatch(body, /PRIVATE|2027-01-04|review|planned/);
   assert.deepEqual(JSON.parse(body), data);
+  // 健康每日趋势只包含不超过 today 的有效数值字段，且按日期升序
+  assert.deepEqual(data.months[1].healthDaily, [{ date: '2027-01-02', hours: 8.95, kcal: 789 }]);
 });
 
 test('拒绝错误金额、危险链接、非 GitHub 仓库和 Star API 失败', async () => {
@@ -216,7 +218,9 @@ async function mountDashboard(progressData, {
       this.children = [];
       this.parentNode = null;
       this.listeners = new Map();
-      this.style = {};
+      this.style = {
+        setProperty(k, v) { this[k] = String(v); }
+      };
       this.dataset = {};
       this.classList = new FakeClassList(this);
       this.hidden = false;
@@ -306,14 +310,33 @@ async function mountDashboard(progressData, {
     'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-legend', 'trend-chart',
     'health-period', 'sla-grid', 'expense-list', 'expense-head-status', 'expense-stack', 'expense-summary-text', 'cashflow-days',
     'income-stack', 'channel-mix', 'total-posts', 'total-followers', 'followers-badge',
-    'oss-count', 'total-stars', 'recent-posts', 'recent-tools', 'post-list', 'tool-list'
+    'oss-count', 'total-stars', 'recent-posts', 'recent-tools', 'post-list', 'tool-list',
+    'health-modal', 'health-modal-ico', 'health-modal-title', 'health-modal-sub',
+    'health-modal-close', 'health-modal-scope', 'health-modal-stats',
+    'health-point-readout', 'health-modal-legend', 'health-line-chart', 'health-modal-note'
   ].forEach(id => makeId(id));
   byId.get('trend-chart').clientWidth = 520;
+  byId.get('health-line-chart').clientWidth = 600;
+  byId.get('health-modal').hidden = true;
 
   const trendTabs = ['cashflow', 'followers', 'stars'].map((metric) => {
     const b = new FakeNode('button');
     b.dataset.metric = metric;
     b.setAttribute('aria-pressed', String(metric === 'cashflow'));
+    return b;
+  });
+
+  const healthModalTabs = ['sleep', 'exercise', 'weight'].map((metric) => {
+    const b = new FakeNode('button');
+    b.dataset.healthMetric = metric;
+    b.setAttribute('aria-pressed', 'false');
+    return b;
+  });
+
+  const healthModalScopes = ['all', 'month'].map((scope) => {
+    const b = new FakeNode('button');
+    b.dataset.healthScope = scope;
+    b.setAttribute('aria-pressed', String(scope === 'all'));
     return b;
   });
 
@@ -331,6 +354,7 @@ async function mountDashboard(progressData, {
 
   const documentElement = new FakeNode('html');
   const body = new FakeNode('body');
+  const docListeners = new Map();
   const document = {
     documentElement,
     body,
@@ -338,8 +362,19 @@ async function mountDashboard(progressData, {
     createElement: (tag) => new FakeNode(tag),
     createElementNS: (ns, tag) => new FakeNode(tag, ns),
     createTextNode: (t) => Object.assign(new FakeNode('#text'), { _text: String(t) }),
-    querySelectorAll: (sel) => (sel === '#trend-tabs button' ? trendTabs : []),
-    addEventListener: () => {}
+    querySelectorAll: (sel) => {
+      if (sel === '#trend-tabs button') return trendTabs;
+      if (sel === '#health-modal-tabs button') return healthModalTabs;
+      if (sel === '#health-modal-scope button') return healthModalScopes;
+      return [];
+    },
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent: (type, ev = {}) => {
+      for (const fn of docListeners.get(type) || []) fn(ev);
+    }
   };
 
   const windowObj = {
@@ -362,7 +397,7 @@ async function mountDashboard(progressData, {
 
   vm.runInNewContext(appCode, sandbox);
   await new Promise(r => setImmediate(r));
-  return { byId, documentElement, localStorage, trendTabs };
+  return { byId, document, documentElement, localStorage, trendTabs, healthModalTabs, healthModalScopes };
 }
 
 const sampleBase = {
@@ -832,4 +867,161 @@ test('移动端顶栏防重叠：品牌区限制在网格轨道内，小屏隐�
 
   const mobile420 = css.match(/@media\s*\(max-width:\s*420px\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(mobile420, /\.brand-text small\s*\{\s*display:\s*none\s*;\s*\}/);
+});
+
+test('健康每日折线数据聚合：按日期升序、跳过缺失字段不补0、保留真实0、过滤未来日期', async () => {
+  const { months } = await progress([
+    health('2026-12-28', null, null, null, 72.1),
+    health('2026-12-25', 7.5, 650, null, 72.4),
+    health('2026-12-26', 0, 0, true, null),
+    health('2026-12-27', null, null, true, null), // 仅陪娃，不含数值字段，不进入 healthDaily
+    health('2026-12-31', 8, 700, null, 71.0) // 未来日期被过滤
+  ], { today: '2026-12-30' });
+
+  assert.deepEqual(months[0].healthDaily, [
+    { date: '2026-12-25', hours: 7.5, kcal: 650, weight: 72.4 },
+    { date: '2026-12-26', hours: 0, kcal: 0 },
+    { date: '2026-12-28', weight: 72.1 }
+  ]);
+  // 缺失字段必须不存在/undefined，绝不能变成 0
+  assert.equal('hours' in months[0].healthDaily[2], false);
+  assert.equal('kcal' in months[0].healthDaily[2], false);
+  assert.equal('weight' in months[0].healthDaily[1], false);
+});
+
+test('健康指标卡片点击打开折线图弹窗：跳过缺失点、目标参考线、节点点击与切换、Escape关闭', async () => {
+  const data = {
+    ...sampleBase,
+    months: [
+      {
+        month: '2026-12',
+        cashflowAmount: 1000,
+        channels: [],
+        impact: { posts: [] },
+        sla: [
+          { key: 'sleep', name: '睡眠超过 7 小时', actual: 2, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+          { key: 'exercise', name: '消耗超过 600 千卡', actual: 1, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+          { key: 'family', name: '周末陪娃', actual: 1, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+        ],
+        weight: { latest: 71.8, average: 72.1, change: -0.6, changeFrom: 'monthStart', days: 2 },
+        healthDaily: [
+          { date: '2026-12-25', hours: 7.5, kcal: 650, weight: 72.4 },
+          { date: '2026-12-26', hours: 6.2 }, // 缺少 kcal 和 weight
+          { date: '2026-12-28', hours: 8.1, kcal: 520, weight: 71.8 }
+        ]
+      },
+      {
+        month: '2027-01',
+        cashflowAmount: 2000,
+        channels: [],
+        impact: { posts: [] },
+        sla: [
+          { key: 'sleep', name: '睡眠超过 7 小时', actual: 1, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+          { key: 'exercise', name: '消耗超过 600 千卡', actual: 1, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+          { key: 'family', name: '周末陪娃', actual: 1, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+        ],
+        weight: { latest: 71.5, average: 71.5, change: -0.3, changeFrom: 'prevMonth', days: 1 },
+        healthDaily: [
+          { date: '2027-01-02', hours: 7.8, kcal: 710, weight: 71.5 }
+        ]
+      }
+    ]
+  };
+
+  const mounted = await mountDashboard(data);
+  const cards = mounted.byId.get('sla-grid').children;
+  assert.equal(cards.length, 4);
+  // 睡眠、消耗、体重可点击，周末陪娃不触发折线图
+  assert.equal(cards[0].getAttribute('role'), 'button');
+  assert.equal(cards[1].getAttribute('role'), 'button');
+  assert.equal(cards[2].getAttribute('role'), null);
+  assert.equal(cards[3].getAttribute('role'), 'button');
+
+  // 点击体重卡片
+  cards[3].click();
+  const modal = mounted.byId.get('health-modal');
+  assert.equal(modal.hidden, false);
+  assert.equal(mounted.byId.get('health-modal-title').textContent, '体重趋势');
+  assert.equal(mounted.byId.get('health-modal-legend').hidden, true);
+  // 全部历史应仅绘制 3 个有效体重点（跳过 12-26 缺失体重）
+  let svg = mounted.byId.get('health-line-chart').children[0];
+  let nodes = svg.findAll(n => n.classList.contains('health-point-node'));
+  assert.deepEqual(nodes.map(n => n.getAttribute('data-date')), ['2026-12-25', '2026-12-28', '2027-01-02']);
+  assert.equal(svg.findAll(n => n.classList.contains('health-line-path')).length, 1);
+  assert.equal(svg.findAll(n => n.classList.contains('health-target-line')).length, 0);
+  // 默认选中最新点
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2027-01-02/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /71\.5 kg/);
+
+  // 点击第一个节点查看历史精确值
+  nodes[0].click();
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-25/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /72\.4 kg/);
+
+  // 切换到「睡眠」标签：应有 4 个点 + 7h 目标参考线
+  mounted.healthModalTabs[0].click();
+  assert.equal(mounted.byId.get('health-modal-title').textContent, '睡眠时长趋势');
+  assert.equal(mounted.byId.get('health-modal-legend').hidden, false);
+  assert.match(mounted.byId.get('health-modal-legend').textContent, /7 小时/);
+  svg = mounted.byId.get('health-line-chart').children[0];
+  nodes = svg.findAll(n => n.classList.contains('health-point-node'));
+  assert.equal(nodes.length, 4);
+  assert.equal(svg.findAll(n => n.classList.contains('health-target-line')).length, 1);
+
+  // 点击未达标节点（6.2h）显示未达标
+  nodes[1].click();
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-26/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /6\.2 小时/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /未达标/);
+
+  // 切换到「消耗」标签：跳过 12-26，仅 3 个点 + 600 千卡目标参考线
+  mounted.healthModalTabs[1].click();
+  assert.equal(mounted.byId.get('health-modal-title').textContent, '活动消耗趋势');
+  assert.match(mounted.byId.get('health-modal-legend').textContent, /600 千卡/);
+  svg = mounted.byId.get('health-line-chart').children[0];
+  nodes = svg.findAll(n => n.classList.contains('health-point-node'));
+  assert.deepEqual(nodes.map(n => n.getAttribute('data-date')), ['2026-12-25', '2026-12-28', '2027-01-02']);
+  assert.equal(svg.findAll(n => n.classList.contains('health-target-line')).length, 1);
+
+  // 切换到「所选月份」（2027-01），仅 1 条有效记录 -> 不画折线 path，但展示单点与友好提示
+  mounted.healthModalScopes[1].click();
+  svg = mounted.byId.get('health-line-chart').children[0];
+  assert.equal(svg.findAll(n => n.classList.contains('health-point-node')).length, 1);
+  assert.equal(svg.findAll(n => n.classList.contains('health-line-path')).length, 0);
+  assert.match(mounted.byId.get('health-modal-note').textContent, /仅有 1 条有效记录/);
+
+  // Escape 关闭弹窗
+  mounted.document.dispatchEvent('keydown', { key: 'Escape' });
+  assert.equal(modal.hidden, true);
+});
+
+test('健康折线图边界：0 条有效记录与畸形 healthDaily 条目友好降级', async () => {
+  const data = {
+    ...sampleBase,
+    months: [{
+      month: '2026-12',
+      cashflowAmount: 0,
+      channels: [],
+      impact: { posts: [] },
+      sla: [
+        { key: 'sleep', name: '睡眠超过 7 小时', actual: null, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+        { key: 'exercise', name: '消耗超过 600 千卡', actual: null, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+        { key: 'family', name: '周末陪娃', actual: null, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+      ],
+      weight: { latest: null, average: null, change: null, changeFrom: null, days: 0 },
+      healthDaily: [
+        null,
+        { date: 'bad-date', weight: 72 },
+        { date: '2026-12-20', hours: -1, kcal: 'bad', weight: 0 }
+      ]
+    }]
+  };
+
+  const mounted = await mountDashboard(data);
+  mounted.byId.get('sla-grid').children[3].click();
+  assert.equal(mounted.byId.get('health-modal').hidden, false);
+  assert.match(mounted.byId.get('health-line-chart').textContent, /暂无体重记录/);
+  assert.equal(mounted.byId.get('health-line-chart').findAll(n => n.tagName === 'svg').length, 0);
+  mounted.byId.get('health-modal-close').click();
+  assert.equal(mounted.byId.get('health-modal').hidden, true);
 });

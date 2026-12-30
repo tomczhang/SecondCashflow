@@ -41,6 +41,7 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
     const cents = new Map(channels.map(name => [name, 0]));
     const days = { sleep: new Map(), exercise: new Map(), family: new Map() };
     const weights = new Map();
+    const dailyHealth = new Map();
     function record(metric, day, passed) {
       const values = days[metric];
       values.set(day, Boolean(values.get(day) || passed));
@@ -69,9 +70,17 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
           if (row.kcal != null) record('exercise', day, row.kcal > 600);
           if (row.weight != null) weights.set(day, Math.round(row.weight * 10));
           if (row.family != null && weekend(day)) record('family', day, row.family);
+          if (row.hours != null || row.kcal != null || row.weight != null) {
+            const point = dailyHealth.get(day) || { date: day };
+            if (row.hours != null) point.hours = Math.round(row.hours * 100) / 100;
+            if (row.kcal != null) point.kcal = Math.round(row.kcal);
+            if (row.weight != null) point.weight = Math.round(row.weight * 10) / 10;
+            dailyHealth.set(day, point);
+          }
           break;
       }
     }
+    const healthDaily = [...dailyHealth.values()].sort((a, b) => a.date.localeCompare(b.date));
     const totalStars = month === current
       ? sum(await Promise.all([...repos].map(stars)))
       : history.get(month) ?? null;
@@ -104,7 +113,8 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
       channels: [...cents].map(([name, amount]) => ({ name, amount: amount / 100 })),
       impact: { posts, totalStars, totalFollowers: followers.size ? sum(followers.values()) : null },
       sla,
-      weight
+      weight,
+      healthDaily
     });
   }
   const links = { ...meta.links };

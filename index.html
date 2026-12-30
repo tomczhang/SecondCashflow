@@ -252,6 +252,47 @@
     <button id="btn-exit-capture" class="exit-capture-btn hidden" type="button">退出视频截图模式</button>
   </div>
 
+  <div id="health-modal" class="modal-backdrop no-capture" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="health-modal-title" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-title-group">
+          <span class="metric-ico" id="health-modal-ico" aria-hidden="true"></span>
+          <div>
+            <h2 id="health-modal-title">健康指标趋势</h2>
+            <p class="modal-sub" id="health-modal-sub"></p>
+          </div>
+        </div>
+        <button id="health-modal-close" class="icon-btn modal-close" type="button" aria-label="关闭折线图" title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-controls">
+        <div class="seg" id="health-modal-tabs" role="group" aria-label="切换健康指标">
+          <button type="button" data-health-metric="sleep" aria-pressed="false">睡眠</button>
+          <button type="button" data-health-metric="exercise" aria-pressed="false">消耗</button>
+          <button type="button" data-health-metric="weight" aria-pressed="false">体重</button>
+        </div>
+        <div class="seg" id="health-modal-scope" role="group" aria-label="时间范围" hidden>
+          <button type="button" data-health-scope="all" aria-pressed="true">全部历史</button>
+          <button type="button" data-health-scope="month" aria-pressed="false">所选月份</button>
+        </div>
+      </div>
+
+      <div class="health-modal-stats" id="health-modal-stats"></div>
+
+      <div class="health-modal-bar">
+        <div class="health-point-readout" id="health-point-readout" aria-live="polite"></div>
+        <div class="chart-legend" id="health-modal-legend" hidden></div>
+      </div>
+
+      <div class="health-line-wrap" id="health-line-chart"></div>
+      <p class="health-modal-note" id="health-modal-note" hidden></p>
+    </div>
+  </div>
+
   <script src="./app.js"></script>
 </body>
 </html>
