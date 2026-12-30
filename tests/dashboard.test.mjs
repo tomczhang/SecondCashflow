@@ -270,7 +270,11 @@ async function mountDashboard(progressData, {
       for (const fn of this.listeners.get(type) || []) fn(ev);
     }
     click() { this.dispatchEvent('click', { target: this }); }
-    focus() { document.activeElement = this; }
+    focus() {
+      const changed = document.activeElement !== this;
+      document.activeElement = this;
+      if (changed) this.dispatchEvent('focus', { target: this });
+    }
     scrollIntoView() {}
     contains(target) {
       if (target === this) return true;
@@ -1207,16 +1211,37 @@ test('第2轮盲审回归：ResizeObserver保留选中与焦点、阈值取整�
   // P2-3: [7, 7.2, 7.85] 精确均值 7.35 -> 整数百分位舍入为 7.4 小时
   assert.match(mounted.byId.get('health-modal-stats').textContent, /平均值7\.4 小时/);
 
-  // P2-1: 聚焦并选中第一个节点（2026-12-01），触发 ResizeObserver 重绘后仍保持该日期与焦点
+  // P2-1: 聚焦 2026-12-01 后悬停 2026-12-02，触发 ResizeObserver 重绘后焦点与选中读数互不覆盖
   const lineWrap = mounted.byId.get('health-line-chart');
-  const firstNode = lineWrap.children[0].findAll(n => n.classList.contains('health-point-node'))[0];
-  firstNode.focus();
-  firstNode.dispatchEvent('focus');
-  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-01/);
-  assert.match(mounted.byId.get('health-point-readout').textContent, /7 小时/);
+  const nodesBefore = lineWrap.children[0].findAll(n => n.classList.contains('health-point-node'));
+  nodesBefore[0].focus();
+  nodesBefore[1].dispatchEvent('pointerenter');
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-02/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /7\.2 小时/);
 
   mounted.triggerResize(lineWrap);
-  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-01/);
   assert.equal(mounted.document.activeElement.getAttribute('data-date'), '2026-12-01');
   assert.equal(lineWrap.contains(mounted.document.activeElement), true);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-02/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /7\.2 小时/);
+
+  // 横向溢出时重绘不强行跳回最右侧，保留历史选中点在可视区
+  const wideData = {
+    ...sampleBase,
+    months: [{
+      ...data.months[0],
+      healthDaily: Array.from({ length: 20 }, (_, i) => ({
+        date: `2026-12-${String(i + 1).padStart(2, '0')}`,
+        hours: 7 + (i % 3) * 0.5
+      }))
+    }]
+  };
+  const wideMounted = await mountDashboard(wideData);
+  const wideWrap = wideMounted.byId.get('health-line-chart');
+  wideWrap.clientWidth = 300;
+  wideMounted.byId.get('sla-grid').children[0].click();
+  const wideNodes = wideWrap.children[0].findAll(n => n.classList.contains('health-point-node'));
+  wideNodes[0].click();
+  wideMounted.triggerResize(wideWrap);
+  assert.equal(wideWrap.scrollLeft, 0);
 });

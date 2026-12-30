@@ -1866,13 +1866,19 @@
       ? coords.findIndex((pt) => pt.date === activeHealthDate)
       : -1;
     const initialIdx = preservedIdx >= 0 ? preservedIdx : coords.length - 1;
-    setActivePoint(initialIdx);
     healthLineWrap.replaceChildren(svg);
     if (focusedPointDate) {
       const focusIdx = coords.findIndex((pt) => pt.date === focusedPointDate);
-      if (focusIdx >= 0) groupNodes[focusIdx]?.focus?.();
-    } else if (w > containerW) {
-      healthLineWrap.scrollLeft = w - containerW;
+      if (focusIdx >= 0) groupNodes[focusIdx]?.focus?.({ preventScroll: true });
+    }
+    setActivePoint(initialIdx);
+    if (w > containerW) {
+      if (preservedIdx >= 0) {
+        const targetCx = coords[initialIdx].cx;
+        healthLineWrap.scrollLeft = clamp(targetCx - containerW / 2, 0, w - containerW);
+      } else {
+        healthLineWrap.scrollLeft = w - containerW;
+      }
     }
 
     if (noteEl) {
