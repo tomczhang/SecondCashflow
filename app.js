@@ -1240,11 +1240,12 @@
         style: { '--c': color }
       };
       if (isChartable) {
+        const valSummary = item.actual !== null ? `${item.actual} / ${elapsed} ${item.unit}` : '待记录';
         cardAttrs.role = 'button';
         cardAttrs.tabindex = '0';
         cardAttrs['aria-haspopup'] = 'dialog';
         cardAttrs['data-health-metric'] = item.key;
-        cardAttrs['aria-label'] = `查看${item.name}历史折线图`;
+        cardAttrs['aria-label'] = `${item.name}，${valSummary}，${st.label}，${footText}，点击查看历史折线图`;
       }
 
       const footNode = isChartable
@@ -1311,7 +1312,7 @@
       tabindex: '0',
       'aria-haspopup': 'dialog',
       'data-health-metric': 'weight',
-      'aria-label': '查看本月体重历史折线图'
+      'aria-label': `本月体重，${hasWeight ? `${weight.latest.toFixed(1)} kg，${weightTag}，${weightDetails}` : '待记录'}，点击查看历史折线图`
     }, [
       el('div', { className: 'metric-head' }, [
         el('span', { className: 'metric-title' }, [
@@ -1471,6 +1472,7 @@
 
   let activeHealthMetric = 'weight';
   let activeHealthScope = 'all';
+  let activeHealthDate = null;
   let healthModalTrigger = null;
 
   function updateReadout(cfg, point) {
@@ -1552,7 +1554,9 @@
         const latest = vals[vals.length - 1];
         const avg = cfg.key === 'weight'
           ? Math.round(vals.reduce((s, n) => s + Math.round(n * 10), 0) / vals.length) / 10
-          : vals.reduce((s, n) => s + n, 0) / vals.length;
+          : cfg.key === 'sleep'
+            ? Math.round(vals.reduce((s, n) => s + Math.round(n * 100), 0) / (vals.length * 10)) / 10
+            : vals.reduce((s, n) => s + n, 0) / vals.length;
         const maxVal = Math.max(...vals);
         const minVal = Math.min(...vals);
         const fmtStat = (v) => (cfg.key === 'weight'
@@ -1765,12 +1769,21 @@
       }
     });
 
+    // Preserve keyboard focus target date if user was focused on a point before resize re-render
+    const focusedPointDate = document.activeElement
+      && healthLineWrap.contains?.(document.activeElement)
+      && document.activeElement.getAttribute?.('data-date')
+      ? document.activeElement.getAttribute('data-date')
+      : null;
+
     // Interactive data point nodes
     const dotNodes = [];
     const ringNodes = [];
+    const groupNodes = [];
     const setActivePoint = (idx) => {
       const pt = coords[idx];
       if (!pt) return;
+      activeHealthDate = pt.date;
       guideLine.setAttribute('x1', pt.cx.toFixed(1));
       guideLine.setAttribute('x2', pt.cx.toFixed(1));
       dotNodes.forEach((dot, i) => {
@@ -1783,20 +1796,19 @@
     };
 
     coords.forEach((pt, idx) => {
-      const isLast = idx === coords.length - 1;
       const ariaLabel = `${pt.date}：${cfg.formatValue(pt.value)}`;
       const halo = svgEl('circle', {
         cx: pt.cx.toFixed(1),
         cy: pt.cy.toFixed(1),
         r: 10,
         fill: cfg.color,
-        opacity: isLast ? 0.26 : 0
+        opacity: 0
       });
       const dot = svgEl('circle', {
         class: 'health-point-dot',
         cx: pt.cx.toFixed(1),
         cy: pt.cy.toFixed(1),
-        r: isLast ? 5.5 : 3.8,
+        r: 3.8,
         fill: cfg.color,
         stroke: 'var(--surface)',
         'stroke-width': 2
@@ -1846,12 +1858,20 @@
           setActivePoint(idx);
         }
       });
+      groupNodes.push(group);
       svg.append(group);
     });
 
-    updateReadout(cfg, lastCoord);
+    const preservedIdx = activeHealthDate
+      ? coords.findIndex((pt) => pt.date === activeHealthDate)
+      : -1;
+    const initialIdx = preservedIdx >= 0 ? preservedIdx : coords.length - 1;
+    setActivePoint(initialIdx);
     healthLineWrap.replaceChildren(svg);
-    if (w > containerW) {
+    if (focusedPointDate) {
+      const focusIdx = coords.findIndex((pt) => pt.date === focusedPointDate);
+      if (focusIdx >= 0) groupNodes[focusIdx]?.focus?.();
+    } else if (w > containerW) {
       healthLineWrap.scrollLeft = w - containerW;
     }
 
@@ -1884,6 +1904,7 @@
   function openHealthModal(metricKey, triggerEl = null) {
     if (!healthModal || !healthMetricConfig[metricKey]) return;
     activeHealthMetric = metricKey;
+    activeHealthDate = null;
     healthModalTrigger = triggerEl;
     healthModal.hidden = false;
     document.body.classList.add('modal-open');
@@ -1944,6 +1965,7 @@
       const next = btn.dataset.healthMetric;
       if (!next || next === activeHealthMetric) return;
       activeHealthMetric = next;
+      activeHealthDate = null;
       renderHealthModal();
     });
   });
@@ -1953,6 +1975,7 @@
       const next = btn.dataset.healthScope;
       if (!next || next === activeHealthScope) return;
       activeHealthScope = next;
+      activeHealthDate = null;
       renderHealthModal();
     });
   });

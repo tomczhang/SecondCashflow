@@ -62,15 +62,18 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
           followers.set(row.platform.trim(), row.count);
           break;
         case 'health': {
-          if (row.hours != null) days.sleep.set(day, row.hours > 7);
-          if (row.kcal != null) days.exercise.set(day, row.kcal > 600);
-          if (row.weight != null) weights.set(day, Math.round(row.weight * 10));
+          const hours = row.hours != null ? Math.round(row.hours * 100) / 100 : null;
+          const kcal = row.kcal != null ? Math.round(row.kcal) : null;
+          const weightTenths = row.weight != null ? Math.round(row.weight * 10) : null;
+          if (hours != null) days.sleep.set(day, hours > 7);
+          if (kcal != null) days.exercise.set(day, kcal > 600);
+          if (weightTenths != null) weights.set(day, weightTenths);
           if (row.family != null && weekend(day)) days.family.set(day, Boolean(row.family));
-          if (row.hours != null || row.kcal != null || row.weight != null) {
+          if (hours != null || kcal != null || weightTenths != null) {
             const point = dailyHealth.get(day) || { date: day };
-            if (row.hours != null) point.hours = Math.round(row.hours * 100) / 100;
-            if (row.kcal != null) point.kcal = Math.round(row.kcal);
-            if (row.weight != null) point.weight = Math.round(row.weight * 10) / 10;
+            if (hours != null) point.hours = hours;
+            if (kcal != null) point.kcal = kcal;
+            if (weightTenths != null) point.weight = weightTenths / 10;
             dailyHealth.set(day, point);
           }
           break;

@@ -410,10 +410,17 @@ async function mountDashboard(progressData, {
     })
   };
 
+  const resizeCallbacks = [];
+  class FakeResizeObserver {
+    constructor(cb) { this.cb = cb; }
+    observe(target) { resizeCallbacks.push({ target, cb: this.cb }); }
+  }
+
   const sandbox = {
     window: windowObj,
     document,
     localStorage,
+    ResizeObserver: FakeResizeObserver,
     location: { search, hostname, hash: '' },
     URL,
     URLSearchParams,
@@ -423,7 +430,10 @@ async function mountDashboard(progressData, {
 
   vm.runInNewContext(appCode, sandbox);
   await new Promise(r => setImmediate(r));
-  return { byId, document, documentElement, appRoot, localStorage, trendTabs, healthModalTabs, healthModalScopes };
+  return {
+    byId, document, documentElement, appRoot, localStorage, trendTabs, healthModalTabs, healthModalScopes,
+    triggerResize: (target) => resizeCallbacks.filter(r => r.target === target).forEach(r => r.cb())
+  };
 }
 
 const sampleBase = {
@@ -1154,4 +1164,59 @@ test('盲审回归：隐私文案一致性、稀疏日期防重叠、焦点约�
   const pairMounted = await mountDashboard(pairData);
   pairMounted.byId.get('sla-grid').children[3].click();
   assert.match(pairMounted.byId.get('health-modal-stats').textContent, /平均值72\.1 kg/);
+});
+
+test('第2轮盲审回归：ResizeObserver保留选中与焦点、阈值取整一致、睡眠均值百分位舍入、卡片无障碍摘要', async () => {
+  // P2-2: 7.00000001 小时与 600.000001 千卡按标准化精度取整后均不达标，SLA 与折线图一致
+  const eps = await progress([
+    health('2026-12-20', 7.00000001, 600.000001, null, null)
+  ], { today: '2026-12-30' });
+  assert.deepEqual(eps.months[0].sla.slice(0, 2).map(s => s.actual), [0, 0]);
+  assert.deepEqual(eps.months[0].healthDaily, [{ date: '2026-12-20', hours: 7, kcal: 600 }]);
+
+  // P2-1 + P2-3 + P2-4
+  const data = {
+    ...sampleBase,
+    months: [{
+      month: '2026-12',
+      cashflowAmount: 0,
+      channels: [],
+      impact: { posts: [] },
+      sla: [
+        { key: 'sleep', name: '睡眠超过 7 小时', actual: 2, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+        { key: 'exercise', name: '消耗超过 600 千卡', actual: 1, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+        { key: 'family', name: '周末陪娃', actual: 0, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+      ],
+      weight: { latest: 71.8, average: 72.1, change: -0.6, changeFrom: 'monthStart', days: 6 },
+      healthDaily: [
+        { date: '2026-12-01', hours: 7 },
+        { date: '2026-12-02', hours: 7.2 },
+        { date: '2026-12-03', hours: 7.85 }
+      ]
+    }]
+  };
+
+  const mounted = await mountDashboard(data);
+  const cards = mounted.byId.get('sla-grid').children;
+  // P2-4: 卡片无障碍名称包含核心数值摘要
+  assert.match(cards[0].getAttribute('aria-label'), /睡眠超过 7 小时.*2 \/ .*天.*点击查看历史折线图/);
+  assert.match(cards[3].getAttribute('aria-label'), /本月体重.*71\.8 kg.*月均 72\.1 kg.*点击查看历史折线图/);
+
+  // 打开睡眠弹窗
+  cards[0].click();
+  // P2-3: [7, 7.2, 7.85] 精确均值 7.35 -> 整数百分位舍入为 7.4 小时
+  assert.match(mounted.byId.get('health-modal-stats').textContent, /平均值7\.4 小时/);
+
+  // P2-1: 聚焦并选中第一个节点（2026-12-01），触发 ResizeObserver 重绘后仍保持该日期与焦点
+  const lineWrap = mounted.byId.get('health-line-chart');
+  const firstNode = lineWrap.children[0].findAll(n => n.classList.contains('health-point-node'))[0];
+  firstNode.focus();
+  firstNode.dispatchEvent('focus');
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-01/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /7 小时/);
+
+  mounted.triggerResize(lineWrap);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-01/);
+  assert.equal(mounted.document.activeElement.getAttribute('data-date'), '2026-12-01');
+  assert.equal(lineWrap.contains(mounted.document.activeElement), true);
 });
