@@ -1061,8 +1061,12 @@ body.modal-open {
 .health-point-node {
   cursor: pointer;
 }
-.health-point-node:focus {
+.health-point-node:focus:not(:focus-visible) {
   outline: none;
+}
+.health-point-node:focus-visible .health-point-dot {
+  stroke: var(--accent);
+  stroke-width: 3;
 }
 
 .health-line-empty {

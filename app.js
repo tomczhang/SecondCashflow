@@ -244,12 +244,15 @@
         for (const item of rawDaily) {
           if (!item || typeof item !== 'object' || typeof item.date !== 'string') continue;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date)) continue;
+          const parsedDate = new Date(`${item.date}T00:00:00Z`);
+          if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== item.date) continue;
+          if (item.date.slice(0, 7) !== m.month) continue;
           const h = finiteNum(item.hours);
           const k = finiteNum(item.kcal);
           const w = finiteNum(item.weight);
           const hours = h !== null && h >= 0 && h <= 24 ? Math.round(h * 100) / 100 : null;
-          const kcal = k !== null && k >= 0 ? Math.round(k) : null;
-          const weight = w !== null && w > 0 ? Math.round(w * 10) / 10 : null;
+          const kcal = k !== null && k >= 0 && k <= 50000 ? Math.round(k) : null;
+          const weight = w !== null && w >= 20 && w <= 300 ? Math.round(w * 10) / 10 : null;
           if (hours === null && kcal === null && weight === null) continue;
           const prev = dailyMap.get(item.date) || { date: item.date, hours: null, kcal: null, weight: null };
           if (hours !== null) prev.hours = hours;
@@ -1438,11 +1441,6 @@
     return { min, max: ticks[ticks.length - 1], step, ticks };
   }
 
-  function parseUtcDay(dateStr) {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
-  }
-
   function getHealthSeries(metricKey, scope) {
     const cfg = healthMetricConfig[metricKey];
     if (!cfg) return [];
@@ -1552,7 +1550,9 @@
       } else {
         const vals = points.map((p) => p.value);
         const latest = vals[vals.length - 1];
-        const avg = vals.reduce((s, n) => s + n, 0) / vals.length;
+        const avg = cfg.key === 'weight'
+          ? Math.round(vals.reduce((s, n) => s + Math.round(n * 10), 0) / vals.length) / 10
+          : vals.reduce((s, n) => s + n, 0) / vals.length;
         const maxVal = Math.max(...vals);
         const minVal = Math.min(...vals);
         const fmtStat = (v) => (cfg.key === 'weight'
@@ -1626,21 +1626,19 @@
     const padT = 22;
     const padB = 30;
     const containerW = healthLineWrap.clientWidth ? healthLineWrap.clientWidth - 18 : 580;
-    const w = Math.max(containerW, padL + padR + Math.max(0, points.length - 1) * 32);
+    const minPointGap = 36;
+    const w = Math.max(containerW, padL + padR + Math.max(0, points.length - 1) * minPointGap);
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
     const ySpan = axis.max - axis.min || 1;
     const yOf = (v) => padT + plotH * (1 - (v - axis.min) / ySpan);
 
-    const minDay = parseUtcDay(points[0].date);
-    const maxDay = parseUtcDay(points[points.length - 1].date);
-    const daySpan = Math.max(1, maxDay - minDay);
     const fmtDateAxis = (d) => (multiYear ? d.slice(2).replaceAll('-', '/') : d.slice(5).replace('-', '/'));
 
     const coords = points.map((p, idx) => {
       const cx = points.length === 1
         ? padL + plotW / 2
-        : padL + ((parseUtcDay(p.date) - minDay) / daySpan) * plotW;
+        : padL + (idx / (points.length - 1)) * plotW;
       const cy = yOf(p.value);
       return { idx, date: p.date, value: p.value, cx, cy };
     });
@@ -1649,7 +1647,7 @@
     const svg = svgEl('svg', {
       width: w,
       height: h,
-      role: 'img',
+      role: 'group',
       'aria-label': `${cfg.title}折线图，共 ${points.length} 条有效记录，最新 ${points[points.length - 1].date} 为 ${cfg.formatValue(points[points.length - 1].value)}`
     });
 
@@ -1842,6 +1840,12 @@
       group.addEventListener('pointerenter', () => setActivePoint(idx));
       group.addEventListener('click', () => setActivePoint(idx));
       group.addEventListener('focus', () => setActivePoint(idx));
+      group.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setActivePoint(idx);
+        }
+      });
       svg.append(group);
     });
 
@@ -1862,20 +1866,43 @@
     }
   }
 
+  const appRoot = document.querySelector?.('.app') || null;
+
+  function getModalFocusables() {
+    if (!healthModalDialog || typeof healthModalDialog.querySelectorAll !== 'function') return [];
+    return Array.from(healthModalDialog.querySelectorAll('button, [tabindex]')).filter((node) => {
+      if (node.disabled || node.hidden || node.getAttribute?.('tabindex') === '-1') return false;
+      let cur = node;
+      while (cur && cur !== healthModalDialog) {
+        if (cur.hidden) return false;
+        cur = cur.parentNode;
+      }
+      return true;
+    });
+  }
+
   function openHealthModal(metricKey, triggerEl = null) {
     if (!healthModal || !healthMetricConfig[metricKey]) return;
     activeHealthMetric = metricKey;
     healthModalTrigger = triggerEl;
     healthModal.hidden = false;
     document.body.classList.add('modal-open');
+    if (appRoot) {
+      appRoot.inert = true;
+      appRoot.setAttribute?.('aria-hidden', 'true');
+    }
     renderHealthModal();
-    healthModalDialog?.focus?.();
+    (healthModalClose || healthModalDialog)?.focus?.();
   }
 
   closeHealthModal = () => {
     if (!healthModal || healthModal.hidden) return;
     healthModal.hidden = true;
     document.body.classList.remove('modal-open');
+    if (appRoot) {
+      appRoot.inert = false;
+      appRoot.removeAttribute?.('aria-hidden');
+    }
     healthModalTrigger?.focus?.();
     healthModalTrigger = null;
   };
@@ -1885,8 +1912,30 @@
     if (event.target === healthModal) closeHealthModal();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && healthModal && !healthModal.hidden) {
+    if (!healthModal || healthModal.hidden) return;
+    if (event.key === 'Escape') {
       closeHealthModal();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const focusables = getModalFocusables();
+      if (focusables.length === 0) {
+        event.preventDefault?.();
+        healthModalDialog?.focus?.();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !healthModalDialog.contains(active)) {
+          event.preventDefault?.();
+          last.focus();
+        }
+      } else if (active === last || !healthModalDialog.contains(active)) {
+        event.preventDefault?.();
+        first.focus();
+      }
     }
   });
 

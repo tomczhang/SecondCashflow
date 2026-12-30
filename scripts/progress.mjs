@@ -42,10 +42,6 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
     const days = { sleep: new Map(), exercise: new Map(), family: new Map() };
     const weights = new Map();
     const dailyHealth = new Map();
-    function record(metric, day, passed) {
-      const values = days[metric];
-      values.set(day, Boolean(values.get(day) || passed));
-    }
     const entries = byMonth.get(month) || [];
     for (const row of entries.sort((a, b) => a.date.localeCompare(b.date))) {
       const { type, date: day } = row;
@@ -65,11 +61,11 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
         case 'followers':
           followers.set(row.platform.trim(), row.count);
           break;
-        case 'health':
-          if (row.hours != null) record('sleep', day, row.hours > 7);
-          if (row.kcal != null) record('exercise', day, row.kcal > 600);
+        case 'health': {
+          if (row.hours != null) days.sleep.set(day, row.hours > 7);
+          if (row.kcal != null) days.exercise.set(day, row.kcal > 600);
           if (row.weight != null) weights.set(day, Math.round(row.weight * 10));
-          if (row.family != null && weekend(day)) record('family', day, row.family);
+          if (row.family != null && weekend(day)) days.family.set(day, Boolean(row.family));
           if (row.hours != null || row.kcal != null || row.weight != null) {
             const point = dailyHealth.get(day) || { date: day };
             if (row.hours != null) point.hours = Math.round(row.hours * 100) / 100;
@@ -78,6 +74,7 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
             dailyHealth.set(day, point);
           }
           break;
+        }
       }
     }
     const healthDaily = [...dailyHealth.values()].sort((a, b) => a.date.localeCompare(b.date));

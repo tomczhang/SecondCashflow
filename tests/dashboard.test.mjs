@@ -270,7 +270,7 @@ async function mountDashboard(progressData, {
       for (const fn of this.listeners.get(type) || []) fn(ev);
     }
     click() { this.dispatchEvent('click', { target: this }); }
-    focus() {}
+    focus() { document.activeElement = this; }
     scrollIntoView() {}
     contains(target) {
       if (target === this) return true;
@@ -287,7 +287,14 @@ async function mountDashboard(progressData, {
     }
     querySelector(sel) {
       if (sel === '[aria-pressed="true"]') return this.findAll(n => n.getAttribute('aria-pressed') === 'true')[0] || null;
+      if (sel === '.modal-dialog') return this.findAll(n => n.classList.contains('modal-dialog'))[0] || null;
       return null;
+    }
+    querySelectorAll(sel) {
+      if (sel === 'button, [tabindex]') {
+        return this.findAll(n => n.tagName === 'button' || n.getAttribute('tabindex') !== null);
+      }
+      return [];
     }
   }
 
@@ -319,6 +326,15 @@ async function mountDashboard(progressData, {
   byId.get('health-line-chart').clientWidth = 600;
   byId.get('health-modal').hidden = true;
 
+  const appRoot = new FakeNode('div');
+  appRoot.className = 'app';
+  const healthModalDialog = new FakeNode('div');
+  healthModalDialog.className = 'modal-dialog';
+  healthModalDialog.setAttribute('tabindex', '-1');
+  const closeBtn = byId.get('health-modal-close');
+  closeBtn.tagName = 'button';
+  byId.get('health-modal').append(healthModalDialog);
+
   const trendTabs = ['cashflow', 'followers', 'stars'].map((metric) => {
     const b = new FakeNode('button');
     b.dataset.metric = metric;
@@ -340,6 +356,14 @@ async function mountDashboard(progressData, {
     return b;
   });
 
+  healthModalDialog.append(
+    closeBtn,
+    ...healthModalTabs,
+    byId.get('health-modal-scope'),
+    byId.get('health-line-chart')
+  );
+  byId.get('health-modal-scope').append(...healthModalScopes);
+
   const store = new Map();
   if (storedTheme !== null) store.set('sc-theme', storedTheme);
   const localStorage = disableStorage
@@ -358,10 +382,12 @@ async function mountDashboard(progressData, {
   const document = {
     documentElement,
     body,
+    activeElement: null,
     getElementById: (id) => byId.get(id) || null,
     createElement: (tag) => new FakeNode(tag),
     createElementNS: (ns, tag) => new FakeNode(tag, ns),
     createTextNode: (t) => Object.assign(new FakeNode('#text'), { _text: String(t) }),
+    querySelector: (sel) => (sel === '.app' ? appRoot : null),
     querySelectorAll: (sel) => {
       if (sel === '#trend-tabs button') return trendTabs;
       if (sel === '#health-modal-tabs button') return healthModalTabs;
@@ -397,7 +423,7 @@ async function mountDashboard(progressData, {
 
   vm.runInNewContext(appCode, sandbox);
   await new Promise(r => setImmediate(r));
-  return { byId, document, documentElement, localStorage, trendTabs, healthModalTabs, healthModalScopes };
+  return { byId, document, documentElement, appRoot, localStorage, trendTabs, healthModalTabs, healthModalScopes };
 }
 
 const sampleBase = {
@@ -1024,4 +1050,108 @@ test('健康折线图边界：0 条有效记录与畸形 healthDaily 条目友�
   assert.equal(mounted.byId.get('health-line-chart').findAll(n => n.tagName === 'svg').length, 0);
   mounted.byId.get('health-modal-close').click();
   assert.equal(mounted.byId.get('health-modal').hidden, true);
+});
+
+test('盲审回归：隐私文案一致性、稀疏日期防重叠、焦点约束、异常边界与同日口径一致', async () => {
+  // P1-1: 隐私文案一致性（不含相互矛盾的“每日打卡明细不会发布 / 不公开具体称重日期”）
+  const adminHtml = await readFile(new URL('../admin/index.html', import.meta.url), 'utf8');
+  const adminJs = await readFile(new URL('../admin/admin.js', import.meta.url), 'utf8');
+  const progressJson = await readFile(new URL('../data/progress.json', import.meta.url), 'utf8');
+  for (const text of [adminHtml, adminJs, progressJson]) {
+    assert.doesNotMatch(text, /每日打卡明细不会发布|不公开具体称重日期/);
+  }
+
+  // P2-2: 同日重复记录（8h/700kcal 后改为 6h/500kcal），月度达标与逐日折线图一致（均未达标）
+  const dup = await progress([
+    health('2026-12-20', 8, 700, true, 72.1),
+    health('2026-12-20', 6, 500, false, 72.0)
+  ], { today: '2026-12-30' });
+  assert.deepEqual(dup.months[0].sla.map(s => s.actual), [0, 0, 0]);
+  assert.deepEqual(dup.months[0].healthDaily, [{ date: '2026-12-20', hours: 6, kcal: 500, weight: 72 }]);
+
+  // P1-2 + P1-3 + P2-1 + P2-3 + P2-4
+  const data = {
+    ...sampleBase,
+    months: [{
+      month: '2026-12',
+      cashflowAmount: 0,
+      channels: [],
+      impact: { posts: [] },
+      sla: [
+        { key: 'sleep', name: '睡眠超过 7 小时', actual: 1, target: 25, unit: '天', warnRatio: 0.85, failRatio: 0.75 },
+        { key: 'exercise', name: '消耗超过 600 千卡', actual: 1, target: 25, unit: '天', warnRatio: 0.75, failRatio: 0.5 },
+        { key: 'family', name: '周末陪娃', actual: 0, target: 4, unit: '天', warnRatio: 0.75, failRatio: 0.5 }
+      ],
+      weight: { latest: 72.1, average: 72.1, change: 0.1, changeFrom: 'monthStart', days: 2 },
+      healthDaily: [
+        { date: '2026-12-01', weight: 72.0, kcal: 500 },
+        { date: '2026-12-02', weight: 72.1, kcal: 650 },
+        { date: '2026-12-30', weight: 72.1, kcal: 700 },
+        // P2-1 异常条目：非法日历日期、跨月日期、越界数值
+        { date: '2026-11-31', weight: 72.5 },
+        { date: '2099-01-01', weight: 72.5 },
+        { date: '2026-12-15', weight: 0.01, kcal: 1.7e308 }
+      ]
+    }]
+  };
+
+  const mounted = await mountDashboard(data);
+  // 模拟窄屏 260px 容器
+  mounted.byId.get('health-line-chart').clientWidth = 260;
+  const weightCard = mounted.byId.get('sla-grid').children[3];
+  weightCard.click();
+
+  // P1-3: 打开弹窗后背景 inert=true 且焦点移入弹窗关闭按钮
+  assert.equal(mounted.appRoot.inert, true);
+  assert.equal(mounted.document.activeElement, mounted.byId.get('health-modal-close'));
+
+  const svg = mounted.byId.get('health-line-chart').children[0];
+  // P2-4: 交互图表容器使用 role="group" 而非遮蔽子节点的 role="img"
+  assert.equal(svg.getAttribute('role'), 'group');
+
+  // P2-1: 仅 3 个合法日期进入图表（2026-11-31 / 2099-01-01 / 0.01 / 1.7e308 均被拦截）
+  const nodes = svg.findAll(n => n.classList.contains('health-point-node'));
+  assert.deepEqual(nodes.map(n => n.getAttribute('data-date')), ['2026-12-01', '2026-12-02', '2026-12-30']);
+
+  // P1-2: 稀疏日期在 260px 窄屏下相邻节点间距仍 >= 28px，无点击区重叠
+  const xs = nodes.map(n => Number(n.findAll(c => c.classList.contains('health-point-dot'))[0].getAttribute('cx')));
+  assert.ok(xs[1] - xs[0] >= 28, `节点间距应 >= 28px，实际 ${(xs[1] - xs[0]).toFixed(1)}px`);
+  assert.ok(xs[2] - xs[1] >= 28, `节点间距应 >= 28px，实际 ${(xs[2] - xs[1]).toFixed(1)}px`);
+
+  // P2-3: 体重平均值采用整数十分位（72.0, 72.1, 72.1 -> 72.1 kg），且 2 条 72.0/72.1 也是 72.1 kg
+  assert.match(mounted.byId.get('health-modal-stats').textContent, /平均值72\.1 kg/);
+
+  // P2-4: 节点支持 Enter / Space 键盘激活
+  let prevented = false;
+  nodes[0].dispatchEvent('keydown', { key: 'Enter', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /2026-12-01/);
+  assert.match(mounted.byId.get('health-point-readout').textContent, /72\.0 kg/);
+
+  // P1-3: Shift+Tab 从第一个焦点元素回绕到最后一个，关闭后解除 inert 并恢复焦点到触发卡片
+  mounted.byId.get('health-modal-close').focus();
+  let tabPrevented = false;
+  mounted.document.dispatchEvent('keydown', { key: 'Tab', shiftKey: true, preventDefault() { tabPrevented = true; } });
+  assert.equal(tabPrevented, true);
+  assert.equal(mounted.document.activeElement, nodes[nodes.length - 1]);
+
+  mounted.document.dispatchEvent('keydown', { key: 'Escape' });
+  assert.equal(mounted.byId.get('health-modal').hidden, true);
+  assert.equal(mounted.appRoot.inert, false);
+  assert.equal(mounted.document.activeElement, weightCard);
+
+  // P2-3 精确验证：仅 [72.0, 72.1] 时弹窗平均值也为 72.1 kg（与 progress.mjs 一致）
+  const pairData = {
+    ...sampleBase,
+    months: [{
+      ...data.months[0],
+      healthDaily: [
+        { date: '2026-12-01', weight: 72.0 },
+        { date: '2026-12-02', weight: 72.1 }
+      ]
+    }]
+  };
+  const pairMounted = await mountDashboard(pairData);
+  pairMounted.byId.get('sla-grid').children[3].click();
+  assert.match(pairMounted.byId.get('health-modal-stats').textContent, /平均值72\.1 kg/);
 });
