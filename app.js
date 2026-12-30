@@ -121,7 +121,9 @@
   });
 
   // Video capture mode toggle
+  let closeHealthModal = () => {};
   const setCaptureMode = (on) => {
+    if (on) closeHealthModal();
     document.body.classList.toggle('capture-mode', on);
     $('btn-exit-capture')?.classList.toggle('hidden', !on);
   };
@@ -237,6 +239,29 @@
         const wChange = finiteNum(rawWeight.change);
         const wDays = Number.isInteger(rawWeight.days) && rawWeight.days >= 0 ? rawWeight.days : 0;
 
+        const dailyMap = new Map();
+        const rawDaily = Array.isArray(m.healthDaily) ? m.healthDaily : [];
+        for (const item of rawDaily) {
+          if (!item || typeof item !== 'object' || typeof item.date !== 'string') continue;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date)) continue;
+          const parsedDate = new Date(`${item.date}T00:00:00Z`);
+          if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== item.date) continue;
+          if (item.date.slice(0, 7) !== m.month) continue;
+          const h = finiteNum(item.hours);
+          const k = finiteNum(item.kcal);
+          const w = finiteNum(item.weight);
+          const hours = h !== null && h >= 0 && h <= 24 ? Math.round(h * 100) / 100 : null;
+          const kcal = k !== null && k >= 0 && k <= 50000 ? Math.round(k) : null;
+          const weight = w !== null && w >= 20 && w <= 300 ? Math.round(w * 10) / 10 : null;
+          if (hours === null && kcal === null && weight === null) continue;
+          const prev = dailyMap.get(item.date) || { date: item.date, hours: null, kcal: null, weight: null };
+          if (hours !== null) prev.hours = hours;
+          if (kcal !== null) prev.kcal = kcal;
+          if (weight !== null) prev.weight = weight;
+          dailyMap.set(item.date, prev);
+        }
+        const healthDaily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
         const cashflowAmt = finiteNum(m.cashflowAmount);
         const covPct = finiteNum(m.coveragePct);
 
@@ -263,7 +288,8 @@
               ? rawWeight.changeFrom
               : null,
             days: wDays
-          }
+          },
+          healthDaily
         };
       });
 
@@ -1206,11 +1232,33 @@
         return entry ? entry.actual : null;
       });
       const spark = buildMonthlySparkline(monthlySeries, color, item.name);
+      const isChartable = item.key === 'sleep' || item.key === 'exercise';
+      const footText = `月目标 ${item.target} ${item.unit}${weekendOnly ? ' · 仅计周六和周日' : ''}`;
 
-      const card = el('article', {
-        className: `card metric sla-${st.code}`,
+      const cardAttrs = {
+        className: `card metric${isChartable ? ' metric-interactive' : ''} sla-${st.code}`,
         style: { '--c': color }
-      }, [
+      };
+      if (isChartable) {
+        const valSummary = item.actual !== null ? `${item.actual} / ${elapsed} ${item.unit}` : '待记录';
+        cardAttrs.role = 'button';
+        cardAttrs.tabindex = '0';
+        cardAttrs['aria-haspopup'] = 'dialog';
+        cardAttrs['data-health-metric'] = item.key;
+        cardAttrs['aria-label'] = `${item.name}，${valSummary}，${st.label}，${footText}，点击查看历史折线图`;
+      }
+
+      const footNode = isChartable
+        ? el('div', { className: 'metric-foot-row' }, [
+            el('p', { className: 'metric-foot', textContent: footText }),
+            el('span', { className: 'metric-action-hint', 'aria-hidden': 'true' }, [
+              '折线图',
+              useIcon('arrow-right')
+            ])
+          ])
+        : el('p', { className: 'metric-foot', textContent: footText });
+
+      const card = el('article', cardAttrs, [
         el('div', { className: 'metric-head' }, [
           el('span', { className: 'metric-title' }, [
             el('span', { className: 'metric-ico' }, [healthStrokeIcon(item.key)]),
@@ -1225,11 +1273,18 @@
           ]),
           spark
         ]),
-        el('p', {
-          className: 'metric-foot',
-          textContent: `月目标 ${item.target} ${item.unit}${weekendOnly ? ' · 仅计周六和周日' : ''}`
-        })
+        footNode
       ]);
+
+      if (isChartable) {
+        card.addEventListener('click', () => openHealthModal(item.key, card));
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openHealthModal(item.key, card);
+          }
+        });
+      }
       grid.append(card);
     });
 
@@ -1251,8 +1306,13 @@
     const weightSpark = buildMonthlySparkline(weightSeries, slaColorMap.weight, '月度体重');
 
     const weightCard = el('article', {
-      className: `card metric sla-${weightCode}`,
-      style: { '--c': slaColorMap.weight }
+      className: `card metric metric-interactive sla-${weightCode}`,
+      style: { '--c': slaColorMap.weight },
+      role: 'button',
+      tabindex: '0',
+      'aria-haspopup': 'dialog',
+      'data-health-metric': 'weight',
+      'aria-label': `本月体重，${hasWeight ? `${weight.latest.toFixed(1)} kg，${weightTag}，${weightDetails}` : '待记录'}，点击查看历史折线图`
     }, [
       el('div', { className: 'metric-head' }, [
         el('span', { className: 'metric-title' }, [
@@ -1268,8 +1328,21 @@
         ]),
         weightSpark
       ]),
-      el('p', { className: 'metric-foot', textContent: weightDetails })
+      el('div', { className: 'metric-foot-row' }, [
+        el('p', { className: 'metric-foot', textContent: weightDetails }),
+        el('span', { className: 'metric-action-hint', 'aria-hidden': 'true' }, [
+          '折线图',
+          useIcon('arrow-right')
+        ])
+      ])
     ]);
+    weightCard.addEventListener('click', () => openHealthModal('weight', weightCard));
+    weightCard.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openHealthModal('weight', weightCard);
+      }
+    });
     grid.append(weightCard);
 
     const banner = $('circuit-banner');
@@ -1279,6 +1352,644 @@
     } else {
       banner.classList.add('hidden');
     }
+  }
+
+  // Health Daily Trend Line Chart Modal
+  const fmtHours = (v) => {
+    const r = Math.round(v * 100) / 100;
+    return String(r);
+  };
+
+  const healthMetricConfig = {
+    sleep: {
+      key: 'sleep',
+      field: 'hours',
+      title: '睡眠时长趋势',
+      unit: '小时',
+      color: 'var(--c-sleep)',
+      target: 7,
+      targetLabel: '目标线 > 7 小时',
+      zeroBased: false,
+      integerOnly: false,
+      minSpan: 1,
+      formatValue: (v) => `${fmtHours(v)} 小时`,
+      formatShort: (v) => `${fmtHours(v)}h`,
+      formatTick: (v) => `${Number.isInteger(v) ? v : Number(v.toFixed(1))}h`,
+      isPass: (v) => v > 7
+    },
+    exercise: {
+      key: 'exercise',
+      field: 'kcal',
+      title: '活动消耗趋势',
+      unit: '千卡',
+      color: 'var(--c-heart)',
+      target: 600,
+      targetLabel: '目标线 > 600 千卡',
+      zeroBased: true,
+      integerOnly: true,
+      minSpan: 200,
+      formatValue: (v) => `${Math.round(v).toLocaleString('zh-CN')} 千卡`,
+      formatShort: (v) => `${Math.round(v).toLocaleString('zh-CN')}`,
+      formatTick: (v) => fmtTick(v),
+      isPass: (v) => v > 600
+    },
+    weight: {
+      key: 'weight',
+      field: 'weight',
+      title: '体重趋势',
+      unit: 'kg',
+      color: 'var(--c-body)',
+      target: null,
+      targetLabel: '',
+      zeroBased: false,
+      integerOnly: false,
+      minSpan: 1,
+      formatValue: (v) => `${v.toFixed(1)} kg`,
+      formatShort: (v) => `${v.toFixed(1)}`,
+      formatTick: (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)),
+      isPass: null
+    }
+  };
+
+  function niceRangeAxis(values, { target = null, zeroBased = false, integerOnly = false, minSpan = 1 } = {}) {
+    const all = target !== null ? [...values, target] : [...values];
+    let rawMin = Math.min(...all);
+    let rawMax = Math.max(...all);
+    if (zeroBased) rawMin = Math.min(0, rawMin);
+    const span = Math.max(rawMax - rawMin, minSpan);
+    const pad = span * 0.16;
+    const lo = zeroBased ? 0 : Math.max(0, rawMin - pad);
+    const hi = rawMax + pad;
+    const roughStep = Math.max(hi - lo, minSpan) / 4;
+    const exp = Math.floor(Math.log10(Math.max(roughStep, 1e-6)));
+    const base = 10 ** exp;
+    const mults = [1, 2, 5, 10];
+    let step = null;
+    for (const m of mults) {
+      const cand = Number((m * base).toPrecision(12));
+      if (integerOnly && (!Number.isInteger(cand) || cand < 1)) continue;
+      if (cand >= roughStep) {
+        step = cand;
+        break;
+      }
+    }
+    if (step === null) step = Math.max(1, Math.ceil(roughStep));
+    const min = zeroBased ? 0 : Math.max(0, Number((Math.floor(lo / step) * step).toPrecision(12)));
+    let max = Number((Math.ceil(hi / step) * step).toPrecision(12));
+    if (max <= min) max = Number((min + step * 2).toPrecision(12));
+    const count = Math.max(2, Math.round((max - min) / step));
+    const ticks = Array.from({ length: count + 1 }, (_, i) => Number((min + i * step).toPrecision(12)));
+    return { min, max: ticks[ticks.length - 1], step, ticks };
+  }
+
+  function getHealthSeries(metricKey, scope) {
+    const cfg = healthMetricConfig[metricKey];
+    if (!cfg) return [];
+    const targetMonths = scope === 'month'
+      ? months.filter((m) => m.month === selectedMonth)
+      : months.filter((m) => !selectedMonth || m.month <= selectedMonth);
+    const byDate = new Map();
+    for (const m of targetMonths) {
+      for (const row of m.healthDaily || []) {
+        const val = row[cfg.field];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          byDate.set(row.date, val);
+        }
+      }
+    }
+    return Array.from(byDate.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([date, value]) => ({ date, value }));
+  }
+
+  const healthModal = $('health-modal');
+  const healthModalDialog = healthModal?.querySelector?.('.modal-dialog') || null;
+  const healthModalClose = $('health-modal-close');
+  const healthLineWrap = $('health-line-chart');
+  const healthModalTabButtons = Array.from(document.querySelectorAll('#health-modal-tabs button'));
+  const healthModalScopeWrap = $('health-modal-scope');
+  const healthModalScopeButtons = Array.from(document.querySelectorAll('#health-modal-scope button'));
+
+  let activeHealthMetric = 'weight';
+  let activeHealthScope = 'all';
+  let activeHealthDate = null;
+  let healthModalTrigger = null;
+
+  function updateReadout(cfg, point) {
+    const readout = $('health-point-readout');
+    if (!readout) return;
+    if (!point) {
+      readout.replaceChildren();
+      return;
+    }
+    const parts = [
+      el('span', { className: 'health-point-date', textContent: point.date }),
+      el('span', { className: 'health-point-val num', style: { '--c': cfg.color }, textContent: cfg.formatValue(point.value) })
+    ];
+    if (cfg.isPass) {
+      const passed = cfg.isPass(point.value);
+      parts.push(el('span', {
+        className: passed ? 'chip chip-up' : 'chip chip-warn',
+        textContent: passed ? '已达标' : '未达标'
+      }));
+    }
+    readout.replaceChildren(...parts);
+  }
+
+  function renderHealthModal() {
+    if (!healthModal || healthModal.hidden) return;
+    const cfg = healthMetricConfig[activeHealthMetric] || healthMetricConfig.weight;
+    const points = getHealthSeries(cfg.key, activeHealthScope);
+
+    const icoWrap = $('health-modal-ico');
+    if (icoWrap) {
+      icoWrap.style.setProperty('--c', cfg.color);
+      icoWrap.replaceChildren(healthStrokeIcon(cfg.key));
+    }
+    const titleEl = $('health-modal-title');
+    if (titleEl) titleEl.textContent = cfg.title;
+
+    const subEl = $('health-modal-sub');
+    if (subEl) {
+      const rangeText = points.length >= 2
+        ? `${points[0].date} 至 ${points[points.length - 1].date} · 有效记录 ${points.length} 天`
+        : points.length === 1
+          ? `${points[0].date} · 有效记录 1 天`
+          : '暂无有效打卡记录';
+      subEl.textContent = rangeText;
+    }
+
+    healthModalTabButtons.forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.healthMetric === cfg.key));
+    });
+
+    if (healthModalScopeWrap) {
+      const hasMultiMonths = months.length > 1;
+      healthModalScopeWrap.hidden = !hasMultiMonths;
+      if (!hasMultiMonths) activeHealthScope = 'all';
+      healthModalScopeButtons.forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.healthScope === activeHealthScope));
+      });
+    }
+
+    // Summary stat boxes
+    const statsWrap = $('health-modal-stats');
+    if (statsWrap) {
+      if (points.length === 0) {
+        statsWrap.replaceChildren(
+          ...[
+            ['最新值', '—'],
+            ['平均值', '—'],
+            ['最高', '—'],
+            ['最低', '—']
+          ].map(([label, val]) =>
+            el('div', { className: 'health-stat-box' }, [
+              el('span', { textContent: label }),
+              el('b', { className: 'num', textContent: val })
+            ])
+          )
+        );
+      } else {
+        const vals = points.map((p) => p.value);
+        const latest = vals[vals.length - 1];
+        const avg = cfg.key === 'weight'
+          ? Math.round(vals.reduce((s, n) => s + Math.round(n * 10), 0) / vals.length) / 10
+          : cfg.key === 'sleep'
+            ? Math.round(vals.reduce((s, n) => s + Math.round(n * 100), 0) / (vals.length * 10)) / 10
+            : vals.reduce((s, n) => s + n, 0) / vals.length;
+        const maxVal = Math.max(...vals);
+        const minVal = Math.min(...vals);
+        const fmtStat = (v) => (cfg.key === 'weight'
+          ? `${v.toFixed(1)} kg`
+          : cfg.key === 'exercise'
+            ? `${Math.round(v).toLocaleString('zh-CN')} 千卡`
+            : `${(Math.round(v * 10) / 10).toString()} 小时`);
+        statsWrap.replaceChildren(
+          ...[
+            ['最新值', cfg.formatValue(latest)],
+            ['平均值', fmtStat(avg)],
+            ['最高', cfg.formatValue(maxVal)],
+            ['最低', cfg.formatValue(minVal)]
+          ].map(([label, val]) =>
+            el('div', { className: 'health-stat-box' }, [
+              el('span', { textContent: label }),
+              el('b', { className: 'num', textContent: val })
+            ])
+          )
+        );
+      }
+    }
+
+    // Target reference line legend
+    const legendEl = $('health-modal-legend');
+    if (legendEl) {
+      if (cfg.target !== null) {
+        legendEl.hidden = false;
+        legendEl.replaceChildren(
+          el('span', { className: 'chart-legend-line', 'aria-hidden': 'true' }),
+          el('span', { textContent: cfg.targetLabel })
+        );
+      } else {
+        legendEl.hidden = true;
+        legendEl.replaceChildren();
+      }
+    }
+
+    const noteEl = $('health-modal-note');
+    if (!healthLineWrap) return;
+
+    if (points.length === 0) {
+      updateReadout(cfg, null);
+      if (noteEl) {
+        noteEl.hidden = true;
+        noteEl.textContent = '';
+      }
+      healthLineWrap.replaceChildren(
+        el('div', { className: 'health-line-empty' }, [
+          el('strong', { textContent: `暂无${cfg.title.replace('趋势', '')}记录` }),
+          el('p', { textContent: '在记录管理中填写健康打卡并同步后，这里会自动展示按日期升序的历史折线图。' })
+        ])
+      );
+      return;
+    }
+
+    const values = points.map((p) => p.value);
+    const axis = niceRangeAxis(values, {
+      target: cfg.target,
+      zeroBased: cfg.zeroBased,
+      integerOnly: cfg.integerOnly,
+      minSpan: cfg.minSpan
+    });
+    const tickLabels = axis.ticks.map((v) => cfg.formatTick(v));
+    const maxTickW = Math.max(...tickLabels.map((t) => estimateTextWidth(t, 11)));
+
+    const h = 216;
+    const multiYear = points[0].date.slice(0, 4) !== points[points.length - 1].date.slice(0, 4);
+    const padL = Math.max(46, Math.ceil(maxTickW) + 14);
+    const padR = multiYear ? 30 : 24;
+    const padT = 22;
+    const padB = 30;
+    const containerW = healthLineWrap.clientWidth ? healthLineWrap.clientWidth - 18 : 580;
+    const minPointGap = 36;
+    const w = Math.max(containerW, padL + padR + Math.max(0, points.length - 1) * minPointGap);
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const ySpan = axis.max - axis.min || 1;
+    const yOf = (v) => padT + plotH * (1 - (v - axis.min) / ySpan);
+
+    const fmtDateAxis = (d) => (multiYear ? d.slice(2).replaceAll('-', '/') : d.slice(5).replace('-', '/'));
+
+    const coords = points.map((p, idx) => {
+      const cx = points.length === 1
+        ? padL + plotW / 2
+        : padL + (idx / (points.length - 1)) * plotW;
+      const cy = yOf(p.value);
+      return { idx, date: p.date, value: p.value, cx, cy };
+    });
+
+    const gradId = `health-area-grad-${cfg.key}`;
+    const svg = svgEl('svg', {
+      width: w,
+      height: h,
+      role: 'group',
+      'aria-label': `${cfg.title}折线图，共 ${points.length} 条有效记录，最新 ${points[points.length - 1].date} 为 ${cfg.formatValue(points[points.length - 1].value)}`
+    });
+
+    svg.append(
+      svgEl('defs', {}, [
+        svgEl('linearGradient', { id: gradId, x1: '0', y1: '0', x2: '0', y2: '1' }, [
+          svgEl('stop', { offset: '0%', 'stop-color': cfg.color, 'stop-opacity': '0.24' }),
+          svgEl('stop', { offset: '100%', 'stop-color': cfg.color, 'stop-opacity': '0.01' })
+        ])
+      ])
+    );
+
+    // Horizontal gridlines & Y-axis ticks
+    axis.ticks.forEach((tickVal, i) => {
+      const y = yOf(tickVal);
+      svg.append(
+        svgEl('line', {
+          x1: padL,
+          y1: y,
+          x2: w - padR,
+          y2: y,
+          stroke: 'var(--line)',
+          'stroke-width': 1
+        }),
+        svgEl('text', {
+          x: padL - 8,
+          y: y + 4,
+          'text-anchor': 'end',
+          'font-size': 11,
+          fill: 'var(--text-3)',
+          textContent: tickLabels[i]
+        })
+      );
+    });
+
+    // Target dashed reference line (sleep 7h / exercise 600 kcal)
+    if (cfg.target !== null && cfg.target >= axis.min && cfg.target <= axis.max) {
+      const ty = yOf(cfg.target);
+      svg.append(
+        svgEl('line', {
+          class: 'health-target-line',
+          x1: padL,
+          y1: ty,
+          x2: w - padR,
+          y2: ty,
+          stroke: 'var(--text-3)',
+          'stroke-width': 1.25,
+          'stroke-dasharray': '4 4',
+          opacity: 0.72
+        })
+      );
+    }
+
+    // Active vertical guide hairline
+    const lastCoord = coords[coords.length - 1];
+    const guideLine = svgEl('line', {
+      class: 'health-guide-line',
+      x1: lastCoord.cx.toFixed(1),
+      y1: padT,
+      x2: lastCoord.cx.toFixed(1),
+      y2: padT + plotH,
+      stroke: cfg.color,
+      'stroke-width': 1,
+      'stroke-dasharray': '3 3',
+      opacity: 0.45
+    });
+    svg.append(guideLine);
+
+    // Line & soft area fill when 2+ valid points exist
+    if (coords.length >= 2) {
+      const lineD = coords
+        .map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.cx.toFixed(1)} ${pt.cy.toFixed(1)}`)
+        .join(' ');
+      const baseY = (padT + plotH).toFixed(1);
+      const areaD = `${lineD} L${coords[coords.length - 1].cx.toFixed(1)} ${baseY} L${coords[0].cx.toFixed(1)} ${baseY} Z`;
+      svg.append(
+        svgEl('path', {
+          class: 'health-area-path',
+          d: areaD,
+          fill: `url(#${gradId})`
+        }),
+        svgEl('path', {
+          class: 'health-line-path',
+          d: lineD,
+          fill: 'none',
+          stroke: cfg.color,
+          'stroke-width': 2.5,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round'
+        })
+      );
+    }
+
+    // X-axis date labels (collision-free)
+    let lastLabelX = -Infinity;
+    const minLabelGap = multiYear ? 64 : 50;
+    const lastPt = coords[coords.length - 1];
+    coords.forEach((pt, idx) => {
+      const isFirst = idx === 0;
+      const isLast = idx === coords.length - 1;
+      const farFromPrev = pt.cx - lastLabelX >= minLabelGap;
+      const farFromLast = isLast || (lastPt.cx - pt.cx >= minLabelGap);
+      if (isFirst || isLast || (farFromPrev && farFromLast)) {
+        lastLabelX = pt.cx;
+        svg.append(
+          svgEl('text', {
+            x: pt.cx.toFixed(1),
+            y: h - 9,
+            'text-anchor': 'middle',
+            'font-size': 11,
+            fill: 'var(--text-3)',
+            textContent: fmtDateAxis(pt.date)
+          })
+        );
+      }
+    });
+
+    // Preserve keyboard focus target date if user was focused on a point before resize re-render
+    const focusedPointDate = document.activeElement
+      && healthLineWrap.contains?.(document.activeElement)
+      && document.activeElement.getAttribute?.('data-date')
+      ? document.activeElement.getAttribute('data-date')
+      : null;
+
+    // Interactive data point nodes
+    const dotNodes = [];
+    const ringNodes = [];
+    const groupNodes = [];
+    const setActivePoint = (idx) => {
+      const pt = coords[idx];
+      if (!pt) return;
+      activeHealthDate = pt.date;
+      guideLine.setAttribute('x1', pt.cx.toFixed(1));
+      guideLine.setAttribute('x2', pt.cx.toFixed(1));
+      dotNodes.forEach((dot, i) => {
+        dot.setAttribute('r', i === idx ? '5.5' : '3.8');
+      });
+      ringNodes.forEach((ring, i) => {
+        ring.setAttribute('opacity', i === idx ? '0.26' : '0');
+      });
+      updateReadout(cfg, pt);
+    };
+
+    coords.forEach((pt, idx) => {
+      const ariaLabel = `${pt.date}：${cfg.formatValue(pt.value)}`;
+      const halo = svgEl('circle', {
+        cx: pt.cx.toFixed(1),
+        cy: pt.cy.toFixed(1),
+        r: 10,
+        fill: cfg.color,
+        opacity: 0
+      });
+      const dot = svgEl('circle', {
+        class: 'health-point-dot',
+        cx: pt.cx.toFixed(1),
+        cy: pt.cy.toFixed(1),
+        r: 3.8,
+        fill: cfg.color,
+        stroke: 'var(--surface)',
+        'stroke-width': 2
+      });
+      const hit = svgEl('circle', {
+        cx: pt.cx.toFixed(1),
+        cy: pt.cy.toFixed(1),
+        r: 14,
+        fill: 'transparent'
+      });
+      ringNodes.push(halo);
+      dotNodes.push(dot);
+
+      const nodeChildren = [
+        svgEl('title', { textContent: ariaLabel }),
+        halo,
+        dot,
+        hit
+      ];
+      if (coords.length === 1) {
+        nodeChildren.push(
+          svgEl('text', {
+            x: pt.cx.toFixed(1),
+            y: Math.max(padT + 10, pt.cy - 12).toFixed(1),
+            'text-anchor': 'middle',
+            'font-size': 12,
+            'font-weight': 700,
+            fill: 'var(--text)',
+            textContent: cfg.formatValue(pt.value)
+          })
+        );
+      }
+
+      const group = svgEl('g', {
+        class: 'health-point-node',
+        role: 'button',
+        tabindex: '0',
+        'data-date': pt.date,
+        'aria-label': ariaLabel
+      }, nodeChildren);
+      group.addEventListener('pointerenter', () => setActivePoint(idx));
+      group.addEventListener('click', () => setActivePoint(idx));
+      group.addEventListener('focus', () => setActivePoint(idx));
+      group.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setActivePoint(idx);
+        }
+      });
+      groupNodes.push(group);
+      svg.append(group);
+    });
+
+    const preservedIdx = activeHealthDate
+      ? coords.findIndex((pt) => pt.date === activeHealthDate)
+      : -1;
+    const initialIdx = preservedIdx >= 0 ? preservedIdx : coords.length - 1;
+    healthLineWrap.replaceChildren(svg);
+    if (focusedPointDate) {
+      const focusIdx = coords.findIndex((pt) => pt.date === focusedPointDate);
+      if (focusIdx >= 0) groupNodes[focusIdx]?.focus?.({ preventScroll: true });
+    }
+    setActivePoint(initialIdx);
+    if (w > containerW) {
+      if (preservedIdx >= 0) {
+        const targetCx = coords[initialIdx].cx;
+        healthLineWrap.scrollLeft = clamp(targetCx - containerW / 2, 0, w - containerW);
+      } else {
+        healthLineWrap.scrollLeft = w - containerW;
+      }
+    }
+
+    if (noteEl) {
+      if (points.length === 1) {
+        noteEl.hidden = false;
+        noteEl.textContent = '目前仅有 1 条有效记录，继续记录后将自动连成趋势折线。';
+      } else {
+        noteEl.hidden = false;
+        noteEl.textContent = '提示：仅绘制有记录的日期，缺失日期自动跳过且不计为 0；悬停或点击节点可查看精确数值。';
+      }
+    }
+  }
+
+  const appRoot = document.querySelector?.('.app') || null;
+
+  function getModalFocusables() {
+    if (!healthModalDialog || typeof healthModalDialog.querySelectorAll !== 'function') return [];
+    return Array.from(healthModalDialog.querySelectorAll('button, [tabindex]')).filter((node) => {
+      if (node.disabled || node.hidden || node.getAttribute?.('tabindex') === '-1') return false;
+      let cur = node;
+      while (cur && cur !== healthModalDialog) {
+        if (cur.hidden) return false;
+        cur = cur.parentNode;
+      }
+      return true;
+    });
+  }
+
+  function openHealthModal(metricKey, triggerEl = null) {
+    if (!healthModal || !healthMetricConfig[metricKey]) return;
+    activeHealthMetric = metricKey;
+    activeHealthDate = null;
+    healthModalTrigger = triggerEl;
+    healthModal.hidden = false;
+    document.body.classList.add('modal-open');
+    if (appRoot) {
+      appRoot.inert = true;
+      appRoot.setAttribute?.('aria-hidden', 'true');
+    }
+    renderHealthModal();
+    (healthModalClose || healthModalDialog)?.focus?.();
+  }
+
+  closeHealthModal = () => {
+    if (!healthModal || healthModal.hidden) return;
+    healthModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    if (appRoot) {
+      appRoot.inert = false;
+      appRoot.removeAttribute?.('aria-hidden');
+    }
+    healthModalTrigger?.focus?.();
+    healthModalTrigger = null;
+  };
+
+  healthModalClose?.addEventListener('click', closeHealthModal);
+  healthModal?.addEventListener('click', (event) => {
+    if (event.target === healthModal) closeHealthModal();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (!healthModal || healthModal.hidden) return;
+    if (event.key === 'Escape') {
+      closeHealthModal();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const focusables = getModalFocusables();
+      if (focusables.length === 0) {
+        event.preventDefault?.();
+        healthModalDialog?.focus?.();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !healthModalDialog.contains(active)) {
+          event.preventDefault?.();
+          last.focus();
+        }
+      } else if (active === last || !healthModalDialog.contains(active)) {
+        event.preventDefault?.();
+        first.focus();
+      }
+    }
+  });
+
+  healthModalTabButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.healthMetric;
+      if (!next || next === activeHealthMetric) return;
+      activeHealthMetric = next;
+      activeHealthDate = null;
+      renderHealthModal();
+    });
+  });
+
+  healthModalScopeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.healthScope;
+      if (!next || next === activeHealthScope) return;
+      activeHealthScope = next;
+      activeHealthDate = null;
+      renderHealthModal();
+    });
+  });
+
+  if (typeof ResizeObserver !== 'undefined' && healthLineWrap) {
+    new ResizeObserver(() => {
+      if (healthModal && !healthModal.hidden) renderHealthModal();
+    }).observe(healthLineWrap);
   }
 
   // Content & Open Source

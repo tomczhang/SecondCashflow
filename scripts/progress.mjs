@@ -41,10 +41,7 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
     const cents = new Map(channels.map(name => [name, 0]));
     const days = { sleep: new Map(), exercise: new Map(), family: new Map() };
     const weights = new Map();
-    function record(metric, day, passed) {
-      const values = days[metric];
-      values.set(day, Boolean(values.get(day) || passed));
-    }
+    const dailyHealth = new Map();
     const entries = byMonth.get(month) || [];
     for (const row of entries.sort((a, b) => a.date.localeCompare(b.date))) {
       const { type, date: day } = row;
@@ -64,14 +61,26 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
         case 'followers':
           followers.set(row.platform.trim(), row.count);
           break;
-        case 'health':
-          if (row.hours != null) record('sleep', day, row.hours > 7);
-          if (row.kcal != null) record('exercise', day, row.kcal > 600);
-          if (row.weight != null) weights.set(day, Math.round(row.weight * 10));
-          if (row.family != null && weekend(day)) record('family', day, row.family);
+        case 'health': {
+          const hours = row.hours != null ? Math.round(row.hours * 100) / 100 : null;
+          const kcal = row.kcal != null ? Math.round(row.kcal) : null;
+          const weightTenths = row.weight != null ? Math.round(row.weight * 10) : null;
+          if (hours != null) days.sleep.set(day, hours > 7);
+          if (kcal != null) days.exercise.set(day, kcal > 600);
+          if (weightTenths != null) weights.set(day, weightTenths);
+          if (row.family != null && weekend(day)) days.family.set(day, Boolean(row.family));
+          if (hours != null || kcal != null || weightTenths != null) {
+            const point = dailyHealth.get(day) || { date: day };
+            if (hours != null) point.hours = hours;
+            if (kcal != null) point.kcal = kcal;
+            if (weightTenths != null) point.weight = weightTenths / 10;
+            dailyHealth.set(day, point);
+          }
           break;
+        }
       }
     }
+    const healthDaily = [...dailyHealth.values()].sort((a, b) => a.date.localeCompare(b.date));
     const totalStars = month === current
       ? sum(await Promise.all([...repos].map(stars)))
       : history.get(month) ?? null;
@@ -104,7 +113,8 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
       channels: [...cents].map(([name, amount]) => ({ name, amount: amount / 100 })),
       impact: { posts, totalStars, totalFollowers: followers.size ? sum(followers.values()) : null },
       sla,
-      weight
+      weight,
+      healthDaily
     });
   }
   const links = { ...meta.links };

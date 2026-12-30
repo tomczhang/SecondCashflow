@@ -869,6 +869,233 @@ svg { display: block; }
   color: var(--text-3);
   line-height: 1.45;
 }
+.metric-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.metric-interactive {
+  cursor: pointer;
+}
+.metric-interactive:active {
+  transform: scale(.99);
+}
+.metric-action-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  white-space: nowrap;
+  flex: none;
+  transition: color .18s var(--ease), transform .18s var(--ease);
+}
+.metric-action-hint svg {
+  width: 13px;
+  height: 13px;
+}
+@media (hover: hover) {
+  .metric-interactive:hover .metric-action-hint {
+    color: var(--c, var(--accent));
+    transform: translateX(1px);
+  }
+}
+
+/* ---------- Health Trend Line Chart Modal ---------- */
+body.modal-open {
+  overflow: hidden;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(11, 14, 24, .52);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.modal-dialog {
+  width: min(680px, 100%);
+  max-height: min(90dvh, 720px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-lg);
+  padding: var(--pad);
+  box-shadow: var(--bevel), 0 28px 64px -18px rgba(15, 23, 42, .42);
+}
+.modal-dialog:focus {
+  outline: none;
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.modal-title-group h2 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.modal-sub {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.modal-close {
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  width: 36px;
+  height: 36px;
+}
+.modal-close svg {
+  width: 17px;
+  height: 17px;
+}
+
+.modal-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.health-modal-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.health-stat-box {
+  padding: 11px 13px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--surface-2) 82%, transparent);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.health-stat-box span {
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-weight: 550;
+}
+.health-stat-box b {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.health-modal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 26px;
+  margin-bottom: 8px;
+}
+.health-modal-bar .chart-legend {
+  margin-bottom: 0;
+}
+
+.health-point-readout {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.health-point-date {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.health-point-val {
+  color: var(--c, var(--accent));
+  font-weight: 700;
+}
+
+.health-line-wrap {
+  min-height: 224px;
+  overflow-x: auto;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+  border: 1px solid var(--line);
+  padding: 10px 8px 6px;
+}
+.health-line-wrap svg {
+  display: block;
+}
+
+.health-point-node {
+  cursor: pointer;
+}
+.health-point-node:focus:not(:focus-visible) {
+  outline: none;
+}
+.health-point-node:focus-visible .health-point-dot {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+
+.health-line-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 204px;
+  padding: 20px;
+  gap: 6px;
+  color: var(--text-3);
+}
+.health-line-empty strong {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+.health-line-empty p {
+  font-size: 12.5px;
+  max-width: 340px;
+}
+
+.health-modal-note {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  line-height: 1.5;
+}
 
 /* ---------- 8-Step Rigid Expenses Ladder ---------- */
 .expense-overview {
@@ -1412,6 +1639,26 @@ body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
   .channel-mix { grid-template-columns: minmax(0, 1fr); }
   .expense-detail { padding-left: 14px; }
   .expense-tick { width: 1px; }
+
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 10px 10px max(10px, env(safe-area-inset-bottom));
+  }
+  .modal-dialog {
+    padding: 18px;
+    max-height: 88dvh;
+    border-radius: 22px;
+  }
+  .health-modal-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .health-stat-box {
+    padding: 10px 12px;
+  }
+  .health-stat-box b {
+    font-size: 16px;
+  }
 }
 
 @media (max-width: 420px) {
