@@ -271,9 +271,22 @@ async function mountDashboard(progressData, {
     }
     click() { this.dispatchEvent('click', { target: this }); }
     focus() {
-      const changed = document.activeElement !== this;
+      const prev = document.activeElement;
+      if (prev === this) return;
       document.activeElement = this;
-      if (changed) this.dispatchEvent('focus', { target: this });
+      if (prev) {
+        let cur = prev;
+        while (cur) {
+          cur.dispatchEvent?.('focusout', { target: prev, relatedTarget: this });
+          cur = cur.parentNode;
+        }
+      }
+      let cur = this;
+      while (cur) {
+        cur.dispatchEvent?.('focusin', { target: this, relatedTarget: prev });
+        cur = cur.parentNode;
+      }
+      this.dispatchEvent('focus', { target: this });
     }
     scrollIntoView() {}
     contains(target) {
@@ -1380,11 +1393,13 @@ test('查看全部耗时弹窗：点击入口或单日卡片打开，展示对�
   assert.match(mounted.byId.get('work-list').textContent, /扩展任务1/);
   assert.doesNotMatch(mounted.byId.get('work-list').textContent, /录完第一段/);
 
-  // 按 Escape 关闭弹窗，恢复焦点与自动轮播
+  // 按 Escape 关闭弹窗，焦点回到卡片内入口按钮（保持聚焦暂停），移出卡片后恢复自动轮播
   mounted.document.dispatchEvent('keydown', { key: 'Escape' });
   assert.equal(modal.hidden, true);
   assert.equal(mounted.appRoot.inert, false);
   assert.equal(mounted.document.activeElement, allBtn);
+  assert.equal(mounted.activeIntervals.size, 0);
+  mounted.byId.get('btn-theme').focus();
   assert.equal(mounted.activeIntervals.size, 1);
 
   // 点击轮播中的某一天卡片也可直接打开弹窗，点击遮罩关闭
@@ -1394,4 +1409,81 @@ test('查看全部耗时弹窗：点击入口或单日卡片打开，展示对�
   modal.dispatchEvent('click', { target: modal });
   assert.equal(modal.hidden, true);
   assert.equal(mounted.document.activeElement, firstDayCard);
+});
+
+test('盲审 P1/P2 回归：录屏防锁死、单日点击重置筛选、轮播稳高、圆点保焦点、演示停轮播、空态与顶栏布局', async () => {
+  const { sampleData } = await import('../scripts/preview.mjs');
+  const base = await sampleData();
+  const jan = base.months.at(-1);
+  const extraDays = ['2027-01-03', '2027-01-04', '2027-01-05'].map((date, idx) => ({
+    date,
+    tasks: [{ stage: '开发', summary: `扩展任务${idx + 1}`, minutes: 45, approved: true, tools: [{ name: 'Codex', use: '排查' }] }]
+  }));
+  jan.workDays = [...jan.workDays, ...extraDays];
+
+  // P1-1: 录屏模式下点击单日卡片不打开弹窗、不设 appRoot.inert，按钮处于 disabled 且 tabindex="-1"
+  const rec = await mountDashboard(base, { search: '?recording=1' });
+  assert.equal(rec.document.body.classList.contains('capture-mode'), true);
+  const recDayCard = rec.byId.get('daily-time-list').children[0];
+  assert.equal(recDayCard.disabled, true);
+  assert.equal(recDayCard.getAttribute('tabindex'), '-1');
+  recDayCard.click();
+  assert.equal(rec.byId.get('work-modal').hidden, true);
+  assert.equal(rec.appRoot.inert, undefined);
+  // 退出录屏后恢复可点击
+  rec.byId.get('btn-exit-capture').click();
+  const activeDayCard = rec.byId.get('daily-time-list').children[0];
+  assert.equal(activeDayCard.disabled, undefined);
+  assert.equal(activeDayCard.getAttribute('tabindex'), null);
+
+  // P1-2: 先筛选「待解决 1」关闭，再点另一天卡片自动重置为「全部任务」并命中目标日期
+  const mounted = await mountDashboard(base);
+  mounted.byId.get('btn-all-work').click();
+  const pendingFilter = mounted.byId.get('work-filter').children.find(n => n.textContent.startsWith('待解决'));
+  pendingFilter.click();
+  assert.doesNotMatch(mounted.byId.get('work-list').textContent, /2027-01-05/);
+  mounted.byId.get('work-modal-close').click();
+  const day05Card = mounted.byId.get('daily-time-list').children.find(n => n.getAttribute('data-date') === '2027-01-05');
+  day05Card.click();
+  assert.equal(mounted.byId.get('work-filter').children[0].getAttribute('aria-pressed'), 'true');
+  const targetLabel = mounted.byId.get('work-list').children.find(n => n.getAttribute('data-date') === '2027-01-05');
+  assert.ok(targetLabel, '重置为全部任务后应包含目标日期 2027-01-05');
+  assert.equal(targetLabel.classList.contains('is-target'), true);
+  mounted.byId.get('work-modal-close').click();
+
+  // P1-3: 启用轮播时列表容器带 is-carousel 稳高类，<= 3 天时不带；CSS 为 is-carousel 锁定 3 行等高轨道
+  assert.equal(mounted.byId.get('daily-time-list').classList.contains('is-carousel'), true);
+  const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-rows:\s*repeat\(3,\s*74px\)/);
+  assert.match(css, /\.daily-time-card\s+\.card-head\s*\{[^}]*flex-wrap:\s*nowrap/);
+
+  // P2-1: 聚焦分页圆点后点击切页，保留同一按钮节点且焦点留在当前圆点（不丢失到外部）
+  const dotsBefore = mounted.byId.get('daily-time-dots').children;
+  const secondDot = dotsBefore[1];
+  secondDot.focus();
+  // 通过冒泡的 focusin 自动暂停轮播
+  assert.equal(mounted.activeIntervals.size, 0);
+  secondDot.click();
+  assert.equal(mounted.byId.get('daily-time-dots').children[1], secondDot);
+  assert.equal(secondDot.getAttribute('aria-pressed'), 'true');
+  assert.equal(mounted.document.activeElement, secondDot);
+  // 焦点移出轮播卡片后自动恢复轮播
+  mounted.byId.get('btn-theme').focus();
+  assert.equal(mounted.activeIntervals.size, 1);
+
+  // P2-2: 演示模式（?demo=1）下隐藏轮播卡片，不启动后台定时器
+  const demoMounted = await mountDashboard(base, { search: '?demo=1', hostname: 'localhost' });
+  assert.equal(demoMounted.document.body.classList.contains('demo'), true);
+  assert.equal(demoMounted.activeIntervals.size, 0);
+
+  // P2-3: 录屏空态下不提示点击已隐藏的「查看全部耗时」按钮，退出录屏后恢复提示
+  const emptyRec = await mountDashboard({
+    ...sampleBase,
+    months: [{ month: '2027-01', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {}, workDays: [] }]
+  }, { search: '?recording=1' });
+  assert.equal(emptyRec.byId.get('daily-time-list').classList.contains('is-carousel'), false);
+  assert.match(emptyRec.byId.get('daily-time-list').textContent, /暂无公开每日耗时/);
+  assert.doesNotMatch(emptyRec.byId.get('daily-time-list').textContent, /查看全部耗时/);
+  emptyRec.byId.get('btn-exit-capture').click();
+  assert.match(emptyRec.byId.get('daily-time-list').textContent, /查看全部耗时/);
 });

@@ -124,6 +124,7 @@
   let closeHealthModal = () => {};
   let closeWorkModal = () => {};
   let syncDailyCarouselAuto = () => {};
+  let renderDailyTimePage = () => {};
   const setCaptureMode = (on) => {
     if (on) {
       closeHealthModal();
@@ -138,6 +139,7 @@
     }
     document.body.classList.toggle('capture-mode', on);
     $('btn-exit-capture')?.classList.toggle('hidden', !on);
+    renderDailyTimePage();
     syncDailyCarouselAuto();
   };
   $('btn-capture')?.addEventListener('click', () => {
@@ -1086,6 +1088,8 @@
 
   function shouldAutoRotateDailyCarousel() {
     return dailyCarouselDays.length > DAILY_TIME_PAGE_SIZE
+      && !demo
+      && !document.body.classList.contains('demo')
       && !dailyCarouselHovered
       && !dailyCarouselFocused
       && !document.body.classList.contains('capture-mode')
@@ -1109,7 +1113,7 @@
     }, DAILY_TIME_AUTO_MS);
   };
 
-  function renderDailyTimePage() {
+  renderDailyTimePage = () => {
     if (!dailyTimeList) return;
     dailyTimeList.replaceChildren();
 
@@ -1117,12 +1121,15 @@
     const needsCarousel = totalDays > DAILY_TIME_PAGE_SIZE;
     const totalPages = Math.max(1, Math.ceil(totalDays / DAILY_TIME_PAGE_SIZE));
     if (dailyCarouselPage >= totalPages) dailyCarouselPage = 0;
+    const inCapture = document.body.classList.contains('capture-mode');
+
+    dailyTimeList.classList.toggle('is-carousel', needsCarousel);
 
     if (totalDays === 0) {
       dailyTimeList.append(
         el('div', { className: 'daily-time-empty' }, [
           el('strong', { textContent: '本月暂无公开每日耗时' }),
-          el('p', { textContent: '点击右上角「查看全部耗时」可查看本月对账摘要。' })
+          inCapture ? null : el('p', { textContent: '点击右上角「查看全部耗时」可查看本月对账摘要。' })
         ])
       );
       if (dailyTimeControls) dailyTimeControls.hidden = true;
@@ -1143,7 +1150,9 @@
         type: 'button',
         className: 'daily-time-item',
         'data-date': day.date,
-        'aria-label': `${day.date}，主动耗时 ${dayTotal}，${day.tasks.length} 项任务，点击查看全部耗时`
+        'aria-label': inCapture
+          ? `${day.date}，主动耗时 ${dayTotal}，${day.tasks.length} 项任务`
+          : `${day.date}，主动耗时 ${dayTotal}，${day.tasks.length} 项任务，点击查看全部耗时`
       }, [
         el('div', { className: 'daily-time-row-top' }, [
           el('div', { className: 'daily-time-date-wrap' }, [
@@ -1158,7 +1167,15 @@
         ]),
         el('p', { className: 'daily-time-summary', textContent: summaryText })
       ]);
-      itemBtn.addEventListener('click', () => openWorkModal(itemBtn, day.date));
+      if (inCapture) {
+        itemBtn.disabled = true;
+        itemBtn.setAttribute('aria-disabled', 'true');
+        itemBtn.setAttribute('tabindex', '-1');
+      }
+      itemBtn.addEventListener('click', () => {
+        if (document.body.classList.contains('capture-mode')) return;
+        openWorkModal(itemBtn, day.date);
+      });
       dailyTimeList.append(itemBtn);
     }
 
@@ -1166,28 +1183,37 @@
       dailyTimeControls.hidden = !needsCarousel;
     }
     if (dailyTimeDots) {
-      dailyTimeDots.replaceChildren();
-      if (needsCarousel) {
-        for (let i = 0; i < totalPages; i++) {
+      if (!needsCarousel) {
+        dailyTimeDots.replaceChildren();
+      } else {
+        // Reuse existing dot buttons when page count is unchanged so keyboard focus is preserved
+        if (dailyTimeDots.children.length !== totalPages) {
+          dailyTimeDots.replaceChildren();
+          for (let i = 0; i < totalPages; i++) {
+            const dot = el('button', {
+              type: 'button',
+              className: 'carousel-dot',
+              'aria-label': `第 ${i + 1} 页`
+            });
+            dot.addEventListener('click', () => {
+              if (i === dailyCarouselPage) return;
+              dailyCarouselPage = i;
+              renderDailyTimePage();
+              syncDailyCarouselAuto();
+            });
+            dailyTimeDots.append(dot);
+          }
+        }
+        for (let i = 0; i < dailyTimeDots.children.length; i++) {
+          const dot = dailyTimeDots.children[i];
           const active = i === dailyCarouselPage;
-          const dot = el('button', {
-            type: 'button',
-            className: 'carousel-dot',
-            'aria-label': `第 ${i + 1} 页`,
-            'aria-pressed': String(active),
-            'aria-current': active ? 'true' : undefined
-          });
-          dot.addEventListener('click', () => {
-            if (i === dailyCarouselPage) return;
-            dailyCarouselPage = i;
-            renderDailyTimePage();
-            syncDailyCarouselAuto();
-          });
-          dailyTimeDots.append(dot);
+          dot.setAttribute('aria-pressed', String(active));
+          if (active) dot.setAttribute('aria-current', 'true');
+          else dot.removeAttribute('aria-current');
         }
       }
     }
-  }
+  };
 
   function renderDailyTime(days, totalTasks) {
     stopDailyCarouselTimer();
@@ -2169,18 +2195,29 @@
   };
 
   function openWorkModal(triggerEl = null, focusDate = null) {
-    if (!workModal) return;
+    if (!workModal || document.body.classList.contains('capture-mode')) return;
     if (healthModal && !healthModal.hidden) closeHealthModal();
+    if (focusDate) {
+      $('work-filter')?.children[0]?.click();
+    }
     workModalTrigger = triggerEl;
     workModal.hidden = false;
     setModalBackgroundLocked(true);
     syncDailyCarouselAuto();
     (workModalClose || workModalDialog)?.focus?.();
-    if (focusDate && $('work-list')) {
-      const targetDay = Array.from($('work-list').children || []).find(
-        (node) => node.getAttribute?.('data-date') === focusDate
-      );
-      targetDay?.scrollIntoView?.({ block: 'nearest' });
+    if ($('work-list')) {
+      for (const node of Array.from($('work-list').children || [])) {
+        node.classList?.remove('is-target');
+      }
+      if (focusDate) {
+        const targetDay = Array.from($('work-list').children || []).find(
+          (node) => node.getAttribute?.('data-date') === focusDate
+        );
+        if (targetDay) {
+          targetDay.classList?.add('is-target');
+          targetDay.scrollIntoView?.({ block: 'nearest' });
+        }
+      }
     }
   }
 
