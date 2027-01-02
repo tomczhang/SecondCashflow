@@ -267,11 +267,15 @@ async function save(rows, action, source = 'editor') {
   if (busy) return;
   busy = true;
   const draft = source === 'draft';
-  const controls = draft ? [$('draft'), $('prepare'), $('confirm-draft')] : [...$('editor').elements];
-  const active = controls.filter(el => !el.disabled);
+  const controls = new Set([$('save'), $('prepare'), $('confirm-draft'),
+    ...(draft ? [$('draft')] : $('editor').elements)]);
+  const active = [...controls].filter(el => !el.disabled);
+  const otherSubmit = draft ? $('save') : $('confirm-draft');
+  const originalLabel = otherSubmit.textContent;
+  otherSubmit.textContent = '正在保存中…';
   for (const el of active) el.disabled = true;
   const report = draft ? text => { $('preview').textContent = text; } : message;
-  report(sandbox ? '正在保存样例…' : '正在保存到私有账本…');
+  report('正在保存中，请稍候…');
   try {
     await book.save(rows);
     if (draft) {
@@ -286,6 +290,7 @@ async function save(rows, action, source = 'editor') {
   } catch (error) {
     report(error.message, true);
   } finally {
+    otherSubmit.textContent = originalLabel;
     for (const el of active) el.disabled = false;
     busy = false;
   }
@@ -293,6 +298,7 @@ async function save(rows, action, source = 'editor') {
 
 $('editor').onsubmit = event => {
   event.preventDefault();
+  if (busy) return;
   const row = { ...editing, id: editing?.id || crypto.randomUUID(), type };
   for (const input of $('editor').elements) {
     if (!input.name || input.disabled || input.closest('.tool-fields, #pitfall')) continue;

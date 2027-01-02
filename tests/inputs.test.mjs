@@ -92,3 +92,23 @@ test('P2-2 CLI 拒绝未知、冲突、重复与多余参数，已有账本内�
   assert.equal(run('2026-12-20 商单到账30元', '--confirm', '--dry-run').status, 1);
   assert.equal(await readFile(ledger, 'utf8'), saved);
 });
+
+test('摘要残留中英文时长时拒绝解析，三个复测句式即使确认也不写账', async t => {
+  const { run, ledger } = await cli(t);
+  const prefix = '2026-12-20 剪辑 ';
+  for (const text of [
+    '剪片先做30分又做20分，主动投入20分钟',
+    '剪片已等了10分，主动投入20分钟，等待5分钟',
+    '录音主动 30min + 剪片，主动投入20分钟'
+  ]) {
+    assert.throws(() => prepareDraft([], prefix + text), /拆分任务.*JSON/);
+    const result = run(prefix + text, '--confirm');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /拆分任务.*JSON/);
+  }
+  await assert.rejects(readFile(ledger), { code: 'ENOENT' });
+  for (const span of ['1h', '2 HR', '0.5 hrs', '３５ｍｉｎ', '15 MINS', '30 分', '十分钟', '一小时', '1:30']) {
+    assert.throws(() => prepareDraft([], prefix + '录音' + span + '再剪片，主动投入20分钟'), /拆分任务.*JSON/);
+  }
+  assert.equal(prepareDraft([], prefix + '剪第3期4K样片，主动投入20分钟').minutes, 20);
+});

@@ -1,4 +1,4 @@
-import { shanghaiDay, singleLine, upsert, validate } from './model.js';
+import { shanghaiDay, upsert, validate } from './model.js';
 
 const fields = {
   income: ['channel', 'amount'],
@@ -14,6 +14,14 @@ function onlyKeys(value, allowed) {
   }
 }
 
+// Inspect only the title and stage, after separating the two permitted time fields.
+function hasDuration(text) {
+  const value = text.normalize('NFKC');
+  return /主动投入|等待|耗时|用时|分钟|小时|刻钟/u.test(value) ||
+    /[\p{Nd}零一二两三四五六七八九十百千半]\s*(?:分|时|秒|h|mins?|sec|[ms](?![a-z]))/iu.test(value) ||
+    /\p{Nd}\s*:\s*\p{Nd}/u.test(value);
+}
+
 // Deliberately small offline grammar. Never guess omitted dates, amounts or units.
 function parseInput(input) {
   const line = input.trim();
@@ -22,11 +30,11 @@ function parseInput(input) {
   }
   // Do not let an earlier time clause be consumed as part of the task title.
   const task = /^(\d{4}-\d\d-\d\d)[ \t]+([^\s，,；;]+)[ \t]+([^，,；;\r\n]+)，主动投入(\d+)分钟(?:，等待(\d+)分钟)?$/u.exec(line);
-  if (task && !/主动投入|等待|耗时|用时|分钟|小时/u.test(task[2] + task[3])) {
+  if (task && !hasDuration(task[2] + ' ' + task[3])) {
     return { type: 'task', date: task[1], stage: task[2], summary: task[3],
       minutes: Number(task[4]), waitMinutes: task[5] == null ? null : Number(task[5]) };
   }
-  if (/主动投入|等待|分钟|小时/u.test(line)) {
+  if (hasDuration(line)) {
     throw new Error('时间字段重复或句式不明确，请拆分任务或使用结构化 JSON');
   }
   const cash = /^(\d{4}-\d\d-\d\d)\s+(?:(\S+)到账|副业支出)(\d+(?:\.\d{1,2})?)元$/u.exec(line);
@@ -35,17 +43,15 @@ function parseInput(input) {
   throw new Error('无法确定记录，请按示例输入或改用 JSON 草稿');
 }
 
-function sameEntry(a, b) {
-  if (a.date !== b.date || a.type !== b.type) return false;
-  if (a.type === 'task') return singleLine(a.summary) === singleLine(b.summary) &&
-    singleLine(a.stage ?? '') === singleLine(b.stage ?? '');
-  return a.amount === b.amount && a.channel === b.channel;
-}
-
 function checkDraft(rows, row) {
   validate(row);
   if (row.date > shanghaiDay()) throw new Error('不能导入未来记录');
-  if (rows.some(r => r.id === row.id || sameEntry(r, row))) throw new Error('疑似重复，请核对已有记录');
+  // Task deduplication lives in upsert. Only imported payments need the extra check here.
+  const payment = row.type === 'income' || row.type === 'cost';
+  if (rows.some(r => r.id === row.id || (payment && r.type === row.type && r.date === row.date &&
+    r.amount === row.amount && r.channel === row.channel))) {
+    throw new Error('疑似重复，请核对已有记录');
+  }
   return upsert(rows, row);
 }
 

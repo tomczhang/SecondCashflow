@@ -8,7 +8,7 @@ import { prepareDraft } from '../admin/draft.js';
 import data from './fixtures/sample.json' with { type: 'json' };
 
 // Exercise the real admin handlers and JSON round trip without DOM dependencies or network.
-async function editor(t, initial = []) {
+async function editor(t, initial = [], beforeWrite) {
   let rows = structuredClone(initial);
   const ids = new Map();
   class Node {
@@ -62,6 +62,7 @@ async function editor(t, initial = []) {
     if (url.endsWith('/user')) return Response.json({ login: 'tomczhang' });
     if (url.endsWith('-data')) return Response.json({ private: true, owner: { login: 'tomczhang' }, permissions: { push: true } });
     if (request.method === 'PUT') {
+      if (beforeWrite) await beforeWrite();
       rows = JSON.parse(Buffer.from(JSON.parse(request.body).content, 'base64').toString());
       return Response.json({ content: { sha: 'next' } });
     }
@@ -191,4 +192,69 @@ test('P1-3 两个方向提交都保留另一边未保存内容，草稿确认时
   ui.$('confirm-draft').onclick();
   assert.match(ui.$('preview').textContent, /重复/);
   assert.equal(ui.rows().length, 4);
+});
+
+test('手工填写后先确认相同 AI 任务，手工新增被拦截，已有 ID 可编辑', async t => {
+  const ui = await editor(t);
+  ui.set('date', '2026-12-20');
+  ui.set('stage', ' 剪辑 ');
+  ui.set('summary', '剪片 ');
+  ui.set('minutes', 60);
+  ui.prepare('2026-12-20 剪辑 剪片，主动投入60分钟');
+  await ui.confirm();
+  ui.$('editor').onsubmit({ preventDefault() {} });
+  assert.match(ui.$('status').textContent, /重复.*编辑原记录/);
+  assert.equal(ui.rows().length, 1);
+  assert.match(ui.$('summary').textContent, /1 条.*60 分钟/);
+  assert.equal(ui.field('summary').value, '剪片 ');
+  ui.edit();
+  ui.set('minutes', 45);
+  await ui.save();
+  assert.equal(ui.rows().length, 1);
+  assert.equal(ui.rows()[0].minutes, 45);
+  ui.set('date', '2026-12-20');
+  ui.set('stage', '剪辑');
+  ui.set('summary', '校字幕');
+  ui.set('minutes', 15);
+  await ui.save();
+  assert.match(ui.$('summary').textContent, /2 条.*60 分钟/);
+});
+
+test('延迟保存时双侧禁用并提示，成功或失败后恢复，保留另一侧输入', async t => {
+  let gate = Promise.withResolvers();
+  const ui = await editor(t, [], () => gate.promise);
+  const input = '2026-12-20 平台激励到账0元';
+  ui.set('summary', '手工录制');
+  ui.prepare(input);
+  const preview = ui.$('preview').textContent;
+  const checkButtons = disabled => {
+    for (const id of ['save', 'confirm-draft', 'prepare']) assert.equal(ui.$(id).disabled, disabled);
+  };
+  ui.$('editor').onsubmit({ preventDefault() {} });
+  checkButtons(true);
+  assert.match(ui.$('status').textContent, /正在保存中/);
+  assert.match(ui.$('confirm-draft').textContent, /正在保存中/);
+  assert.equal(ui.$('preview').textContent, preview);
+  gate.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  checkButtons(false);
+  assert.equal(ui.$('draft').value, input);
+  assert.equal(ui.$('preview').textContent, preview);
+  assert.equal(ui.rows().length, 1);
+
+  ui.set('summary', '尚未保存的手工任务');
+  gate = Promise.withResolvers();
+  ui.$('confirm-draft').onclick();
+  checkButtons(true);
+  assert.match(ui.$('preview').textContent, /正在保存中/);
+  assert.match(ui.$('save').textContent, /正在保存中/);
+  await new Promise(resolve => setImmediate(resolve));
+  gate.reject(new Error('测试写入失败'));
+  await new Promise(resolve => setImmediate(resolve));
+  checkButtons(false);
+  assert.equal(ui.$('save').textContent, '保存记录');
+  assert.equal(ui.field('summary').value, '尚未保存的手工任务');
+  assert.equal(ui.$('draft').value, input);
+  assert.match(ui.$('preview').textContent, /未能确认保存结果/);
+  assert.equal(ui.rows().length, 1);
 });

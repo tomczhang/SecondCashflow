@@ -138,6 +138,11 @@ export function upsert(rows, row) {
       (row.type === 'followers' && entry.platform === row.platform)));
   check(!duplicate, '当天已有记录，请编辑原记录');
   const index = rows.findIndex(entry => entry.id === row.id);
+  if (index < 0 && row.type === 'task') {
+    const repeated = rows.some(entry => entry.type === 'task' && entry.date === row.date &&
+      singleLine(entry.stage ?? '') === (row.stage ?? '') && singleLine(entry.summary) === row.summary);
+    check(!repeated, '任务重复，当天已有相同环节和摘要的记录，请编辑原记录');
+  }
   const next = rows.slice();
   next[index < 0 ? next.length : index] = row;
   validateWork(next);
