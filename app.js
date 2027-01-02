@@ -268,7 +268,7 @@
       for (const day of days.slice().reverse()) {
         const results = day.tasks.filter(match);
         if (!results.length) continue;
-        list.append(el('div', { className: 'day-label', 'data-date': day.date }, [
+        list.append(el('div', { className: 'day-label', 'data-date': day.date, tabindex: '-1' }, [
           el('time', { datetime: day.date, textContent: day.date }),
           el('b', { textContent: '全日合计 ' + taskTime(day.tasks) })
         ]));
@@ -1155,8 +1155,8 @@
           : `${day.date}，主动耗时 ${dayTotal}，${day.tasks.length} 项任务，点击查看全部耗时`
       }, [
         el('div', { className: 'daily-time-row-top' }, [
-          el('div', { className: 'daily-time-date-wrap' }, [
-            el('time', { datetime: day.date, className: 'num', textContent: day.date }),
+          el('time', { datetime: day.date, className: 'daily-time-date num', textContent: day.date }),
+          el('div', { className: 'daily-time-tags' }, [
             ...stages.map((s) => el('span', { className: 'stage daily-time-stage', textContent: s })),
             pendingCount > 0 ? el('small', { className: 'pending', textContent: `待解决 ${pendingCount}` }) : null
           ]),
@@ -2204,20 +2204,24 @@
     workModal.hidden = false;
     setModalBackgroundLocked(true);
     syncDailyCarouselAuto();
-    (workModalClose || workModalDialog)?.focus?.();
+    let targetDay = null;
     if ($('work-list')) {
       for (const node of Array.from($('work-list').children || [])) {
         node.classList?.remove('is-target');
       }
       if (focusDate) {
-        const targetDay = Array.from($('work-list').children || []).find(
+        targetDay = Array.from($('work-list').children || []).find(
           (node) => node.getAttribute?.('data-date') === focusDate
-        );
+        ) || null;
         if (targetDay) {
           targetDay.classList?.add('is-target');
           targetDay.scrollIntoView?.({ block: 'start' });
+          targetDay.focus?.({ preventScroll: true });
         }
       }
+    }
+    if (!targetDay) {
+      (workModalClose || workModalDialog)?.focus?.();
     }
   }
 

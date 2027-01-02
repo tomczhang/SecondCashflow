@@ -270,7 +270,8 @@ async function mountDashboard(progressData, {
       for (const fn of this.listeners.get(type) || []) fn(ev);
     }
     click() { this.dispatchEvent('click', { target: this }); }
-    focus() {
+    focus(opts) {
+      this.lastFocusOpts = opts;
       const prev = document.activeElement;
       if (prev === this) return;
       document.activeElement = this;
@@ -1219,18 +1220,18 @@ test('页面结构：已移除 #expenses 与 #lit-bills，4 大模块与顶栏�
   const navMatch = html.match(/<nav class="nav-dock[\s\S]*?<\/nav>/);
   assert.ok(navMatch, '应存在顶栏导航');
   const navHrefs = Array.from(navMatch[0].matchAll(/href="([^"]+)"/g), m => m[1]);
-  assert.deepEqual(navHrefs, ['#overview', '#health', '#impact', '#cashflow-trend']);
+  assert.deepEqual(navHrefs, ['#overview', '#impact', '#health', '#cashflow-trend']);
 
-  // 4 大模块 DOM 顺序：overview (hero-card + daily-time-card) -> circuit-banner + health -> impact -> cashflow-trend (income + trend)
+  // 4 大模块 DOM 顺序：overview (hero-card + daily-time-card) -> impact -> circuit-banner + health -> cashflow-trend (income + trend)
   const mainMatch = html.match(/<main[\s\S]*?<\/main>/);
   assert.ok(mainMatch, '应存在 main 容器');
   const mainHtml = mainMatch[0];
   const idxOverview = mainHtml.indexOf('id="overview"');
   const idxHero = mainHtml.indexOf('id="hero-card"');
   const idxDailyTime = mainHtml.indexOf('id="daily-time-card"');
+  const idxImpact = mainHtml.indexOf('id="impact"');
   const idxBanner = mainHtml.indexOf('id="circuit-banner"');
   const idxHealth = mainHtml.indexOf('id="health"');
-  const idxImpact = mainHtml.indexOf('id="impact"');
   const idxCashflowTrend = mainHtml.indexOf('id="cashflow-trend"');
   const idxIncome = mainHtml.indexOf('id="income"');
   const idxTrend = mainHtml.indexOf('id="trend"');
@@ -1238,10 +1239,10 @@ test('页面结构：已移除 #expenses 与 #lit-bills，4 大模块与顶栏�
     idxOverview > -1 &&
     idxOverview < idxHero &&
     idxHero < idxDailyTime &&
-    idxDailyTime < idxBanner &&
+    idxDailyTime < idxImpact &&
+    idxImpact < idxBanner &&
     idxBanner < idxHealth &&
-    idxHealth < idxImpact &&
-    idxImpact < idxCashflowTrend &&
+    idxHealth < idxCashflowTrend &&
     idxCashflowTrend < idxIncome &&
     idxIncome < idxTrend,
     '主页面 4 大模块及左右分栏 DOM 顺序应严格匹配需求'
@@ -1436,9 +1437,10 @@ test('盲审 P1/P2 回归：录屏防锁死、单日点击重置筛选、轮播�
   assert.equal(activeDayCard.disabled, undefined);
   assert.equal(activeDayCard.getAttribute('tabindex'), null);
 
-  // P1-2: 先筛选「待解决 1」关闭，再点另一天卡片自动重置为「全部任务」并命中目标日期
+  // P1-2 & P2-1: 先筛选「待解决 1」关闭，再点另一天卡片自动重置为「全部任务」、高亮滚动并同步键盘焦点到目标日期
   const mounted = await mountDashboard(base);
   mounted.byId.get('btn-all-work').click();
+  assert.equal(mounted.document.activeElement, mounted.byId.get('work-modal-close'));
   const pendingFilter = mounted.byId.get('work-filter').children.find(n => n.textContent.startsWith('待解决'));
   pendingFilter.click();
   assert.doesNotMatch(mounted.byId.get('work-list').textContent, /2027-01-05/);
@@ -1449,16 +1451,29 @@ test('盲审 P1/P2 回归：录屏防锁死、单日点击重置筛选、轮播�
   const targetLabel = mounted.byId.get('work-list').children.find(n => n.getAttribute('data-date') === '2027-01-05');
   assert.ok(targetLabel, '重置为全部任务后应包含目标日期 2027-01-05');
   assert.equal(targetLabel.classList.contains('is-target'), true);
+  assert.equal(targetLabel.getAttribute('tabindex'), '-1');
   assert.equal(targetLabel.lastScrollIntoViewOpts?.block, 'start');
-  mounted.byId.get('work-modal-close').click();
+  assert.equal(mounted.document.activeElement, targetLabel);
+  assert.equal(targetLabel.lastFocusOpts?.preventScroll, true);
+  // 按 Tab 时不拦截跳回顶部（允许浏览器沿目标日期自然向下移动焦点）
+  let tabIntercepted = false;
+  mounted.document.dispatchEvent('keydown', { key: 'Tab', preventDefault() { tabIntercepted = true; } });
+  assert.equal(tabIntercepted, false);
+  // 按 Escape 关闭弹窗后焦点回到触发的单日卡片
+  mounted.document.dispatchEvent('keydown', { key: 'Escape' });
+  assert.equal(mounted.byId.get('work-modal').hidden, true);
+  assert.equal(mounted.document.activeElement, day05Card);
 
-  // P1-1 / P1-2 / P1-3 / P2-1 / P2-2: 轮播稳高、防长文本撑破、防标签重叠、目标滚动留白
+  // P1-1 / P1-2 / P1-3 / P2-1 / P2-2: 轮播稳高、防长文本撑破、移动端三行布局与防标签裁切、目标滚动留白
   assert.equal(mounted.byId.get('daily-time-list').classList.contains('is-carousel'), true);
   const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-rows:\s*repeat\(3,\s*90px\)/);
+  assert.match(css, /\.daily-time-list\.is-carousel\s*\{\s*grid-template-rows:\s*repeat\(3,\s*110px\)/);
+  assert.match(css, /\.daily-time-tags\s*\{\s*grid-row:\s*2;\s*grid-column:\s*1\s*\/\s*-1/);
   assert.match(css, /\.daily-time-item\s*\{[^}]*min-width:\s*0/);
   assert.match(css, /\.daily-time-stage\s*\{[^}]*overflow:\s*hidden[\s\S]*?text-overflow:\s*ellipsis/);
+  assert.match(css, /\.daily-time-tags\s+\.pending\s*\{[^}]*flex:\s*0\s+0\s+auto/);
   assert.match(css, /\.day-label\s*\{[^}]*scroll-margin-top:/);
   assert.match(css, /\.daily-time-card\s+\.card-head\s*\{[^}]*flex-wrap:\s*nowrap/);
 
