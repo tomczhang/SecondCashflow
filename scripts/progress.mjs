@@ -56,8 +56,9 @@ async function resolveCurrentStars(repos, stars, { current, history, previousRep
       if (candidateMonths.length > 0) fallbackTotal = candidateMonths[0][1];
     }
     if (fallbackTotal !== null) {
-      if (repoList.length === 1) repoStarMap.set(repoList[0], fallbackTotal);
-      return { totalStars: fallbackTotal, repoStarMap };
+      // Legacy fallback only knows totalStars; for multi-repo sets, do not emit partial fresh per-repo stars.
+      const fallbackMap = repoList.length === 1 ? new Map([[repoList[0], fallbackTotal]]) : new Map();
+      return { totalStars: fallbackTotal, repoStarMap: fallbackMap };
     }
   }
 
@@ -86,7 +87,9 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
   }
   const history = new Map();
   for (const m of previous.months) {
-    if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.month !== 'string' ||
+    if (!m || typeof m !== 'object' || Array.isArray(m) ||
+      typeof m.month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m.month) ||
+      history.has(m.month) ||
       !m.impact || typeof m.impact !== 'object' || Array.isArray(m.impact)) {
       throw new Error('历史 Star 快照格式错误');
     }
@@ -96,22 +99,31 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
   }
   const previousRepoStars = new Map();
   let previousRepos = null;
-  if (Array.isArray(previous.openSourceAssets)) {
+  if (previous.openSourceAssets !== undefined) {
+    if (!Array.isArray(previous.openSourceAssets)) throw new Error('历史 Star 快照格式错误');
     previousRepos = new Set();
     for (const asset of previous.openSourceAssets) {
-      if (!asset || typeof asset !== 'object' || Array.isArray(asset)) continue;
+      if (!asset || typeof asset !== 'object' || Array.isArray(asset)) {
+        throw new Error('历史 Star 快照格式错误');
+      }
       let repoPath = null;
-      if (typeof asset.repository === 'string') {
+      if (asset.repository !== undefined) {
+        if (typeof asset.repository !== 'string') throw new Error('历史 Star 快照格式错误');
         try {
           repoPath = repositoryPath(asset.repository);
         } catch {
-          repoPath = null;
+          throw new Error('历史 Star 快照格式错误');
         }
+        previousRepos.add(repoPath);
       }
-      if (repoPath) previousRepos.add(repoPath);
       if (asset.stars !== undefined && asset.stars !== null) {
-        if (!Number.isSafeInteger(asset.stars) || asset.stars < 0) throw new Error('历史 Star 快照格式错误');
-        if (repoPath) previousRepoStars.set(repoPath, asset.stars);
+        if (!Number.isSafeInteger(asset.stars) || asset.stars < 0 || !repoPath) {
+          throw new Error('历史 Star 快照格式错误');
+        }
+        if (previousRepoStars.has(repoPath) && previousRepoStars.get(repoPath) !== asset.stars) {
+          throw new Error('历史 Star 快照格式错误');
+        }
+        previousRepoStars.set(repoPath, asset.stars);
       }
     }
   }

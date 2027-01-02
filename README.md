@@ -55,12 +55,35 @@ CLI 只写本机 `tmp/draft-sandbox/records.json`。命令参数会留在本机�
 
 后台点「校验并查重」只预览，点「确认私有入账」后才保存。另行编辑、核对脱敏范围并勾选公开才进入官网。手工表单可独立新增、编辑和删除。保存手工记录与确认草稿各自保留另一边未提交的内容。没有内置模型推理、平台结算 API、账单抓取、工时或工具使用监测。原有页面同步仅重新汇总已录入的数据。
 
+## VPS 本地编译与同步
+
+正式站点在 VPS 本机编译静态文件并由 Web 服务器直接托管，不再依赖 GitHub Pages 工作流。
+
+```bash
+# 推荐用法（--previous 省略时默认读取 <out>/data/progress.json）
+GITHUB_TOKEN="ghp_xxx" node scripts/sync.mjs \
+  --ledger /srv/secondcashflow-data/records.json \
+  --out /var/www/secondcashflow \
+  --skip-unchanged
+
+# 也可通过环境变量指定路径
+LEDGER_PATH=/srv/secondcashflow-data/records.json \
+PREVIOUS_PATH=/var/www/secondcashflow/data/progress.json \
+OUT_DIR=/var/www/secondcashflow \
+GITHUB_TOKEN="ghp_xxx" \
+node scripts/sync.mjs --skip-unchanged
+```
+
+- **参数与环境变量**：`--ledger`（`LEDGER_PATH`，默认 `.ledger/records.json`）、`--previous`（`PREVIOUS_PATH`）、`--out`（`OUT_DIR`，默认 `_site`）、`--skip-unchanged`（数据未变化时返回未更新状态）。设置 `GITHUB_TOKEN` 可避免 GitHub API 匿名限流；若 API 临时失败，优先按仓库回退历史快照中的 Star 数。
+- **历史快照查找优先级**：`--previous` > `PREVIOUS_PATH` > `<out>/data/progress.json` > 文件不存在（`ENOENT`）时回退内置模板 `data/progress.json`。若快照文件存在但损坏或结构非法，会直接报错终止以防静默丢失历史数据。
+- **输出目录安全边界**：`--out` 必须为专用输出目录，严禁等于或包含私账文件（含符号链接路径），构建会整树替换输出目录以清除残留文件。
+
 ## 隐私与发布边界
 
 - 旧账本仍为记录数组，旧字段和渠道无需迁移。未明确设置 `visible: true` 的旧记录可在私账编辑，默认不计入公开数据。公开总额可能与私账总额不同。公开前应检查本月收支是否完整。
 - `scripts/sync.mjs` 的 `buildSite(rows, dir, options)` 经 `scripts/progress.mjs` 校验、按上海日期截断和白名单投影，仅复制指定静态文件和公开 JSON。不会输出私账 ID、备注、收支逐笔明细或未来记录。撤回授权会在下一次成功构建后生效，不会抹去他人已保存的历史副本。
 - 工具用途、产出、问题、解决尝试、下次避免和复盘均为面向观众的文字。内部信息只填私人备注。人工核对链接与正文，程序无法识别误填入公开文字的隐私。
-- 正式后台沿用原有私有仓库登录和版本冲突检查。令牌只在页面内存保留，不要用于样例。原有 Pages 工作流可在发布时读取私账和历史 Star 快照。本地演练请使用 `scripts/preview.mjs`，不要运行正式同步入口。
+- 正式后台沿用原有私有仓库登录和版本冲突检查。令牌只在页面内存保留，不要用于样例。正式发布由 VPS 本地运行 `scripts/sync.mjs` 读取私账与历史 Star 快照。本地演练请使用 `scripts/preview.mjs`，不要运行正式同步入口。
 
 ## License
 

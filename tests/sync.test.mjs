@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { progress, starCount } from '../scripts/progress.mjs';
-import { loadPrevious, parseSyncArgs, runSync } from '../scripts/sync.mjs';
+import { formatSyncStatus, loadPrevious, maxPreviousBytes, parseSyncArgs, runSync } from '../scripts/sync.mjs';
 import template from '../data/progress.json' with { type: 'json' };
 
 async function temporary(t) {
@@ -35,8 +35,17 @@ const toolB = {
 test('parseSyncArgs：支持 CLI 参数、环境变量回退、优先级及非法参数拦截', () => {
   assert.deepEqual(parseSyncArgs([], {}), {
     ledgerPath: '.ledger/records.json',
-    previousPath: null,
+    previousPath: join('_site', 'data/progress.json'),
     outDir: '_site',
+    skipUnchanged: false,
+    githubOutput: null
+  });
+
+  // 省略 --previous 与 PREVIOUS_PATH 时默认指向 <out>/data/progress.json
+  assert.deepEqual(parseSyncArgs(['--out', '/var/www/site'], {}), {
+    ledgerPath: '.ledger/records.json',
+    previousPath: join('/var/www/site', 'data/progress.json'),
+    outDir: '/var/www/site',
     skipUnchanged: false,
     githubOutput: null
   });
@@ -63,7 +72,7 @@ test('parseSyncArgs：支持 CLI 参数、环境变量回退、优先级及非�
     GITHUB_OUTPUT: '   '
   }), {
     ledgerPath: '.ledger/records.json',
-    previousPath: null,
+    previousPath: join('_site', 'data/progress.json'),
     outDir: '_site',
     skipUnchanged: false,
     githubOutput: null
@@ -129,7 +138,7 @@ test('loadPrevious：未传或 ENOENT 回退内置模板，有效文件正常读
   await writeFile(brokenPath, '{broken');
   await assert.rejects(loadPrevious(brokenPath), /JSON/);
 
-  // 非法结构
+  // 非法结构（含 P2-2 收紧规则：月份 01-12、月份去重、repository 校验、同仓 stars 一致性）
   const invalidPayloads = [
     '[]',
     'null',
@@ -139,14 +148,37 @@ test('loadPrevious：未传或 ENOENT 回退内置模板，有效文件正常读
     '{"months":[{"month":"2026-12","impact":{"totalStars":1.5}}]}',
     '{"months":[{"month":"2026-12","impact":{"totalStars":"5"}}]}',
     '{"months":[{"month":"invalid","impact":{"totalStars":1}}]}',
+    '{"months":[{"month":"2026-00","impact":{"totalStars":1}}]}',
+    '{"months":[{"month":"2026-13","impact":{"totalStars":1}}]}',
+    '{"months":[{"month":"2026-12","impact":{"totalStars":1}},{"month":"2026-12","impact":{"totalStars":2}}]}',
     '{"months":[],"openSourceAssets":"bad"}',
-    '{"months":[],"openSourceAssets":[{"stars":-2}]}'
+    '{"months":[],"openSourceAssets":[{"repository":"https://github.com/owner/repo-a","stars":-2}]}',
+    '{"months":[],"openSourceAssets":[{"stars":5}]}',
+    '{"months":[],"openSourceAssets":[{"repository":"https://example.com/not-github"}]}',
+    '{"months":[],"openSourceAssets":[{"repository":"https://github.com/Owner/RepoA.git","stars":10},{"repository":"https://github.com/owner/repoa/","stars":12}]}'
   ];
   for (let i = 0; i < invalidPayloads.length; i++) {
     const file = join(root, `invalid-${i}.json`);
     await writeFile(file, invalidPayloads[i]);
     await assert.rejects(loadPrevious(file), /历史快照结构无效/);
   }
+
+  // 同一仓库重复出现且 stars 一致、旧格式无 stars 字段均允许
+  const dupSamePath = join(root, 'dup-same.json');
+  const dupSame = {
+    months: [{ month: '2026-12', impact: { totalStars: 10 } }],
+    openSourceAssets: [
+      { repository: 'https://github.com/Owner/RepoA.git', stars: 10 },
+      { repository: 'https://github.com/owner/repoa/', stars: 10 }
+    ]
+  };
+  await writeFile(dupSamePath, JSON.stringify(dupSame));
+  assert.deepEqual(await loadPrevious(dupSamePath), dupSame);
+
+  // P2-1：超大历史快照文件拒绝读取
+  const hugePath = join(root, 'huge.json');
+  await writeFile(hugePath, ' '.repeat(maxPreviousBytes + 1));
+  await assert.rejects(loadPrevious(hugePath), /历史快照文件无效/);
 });
 
 test('runSync 与 CLI：支持本地 --ledger/--previous/--out/--skip-unchanged、无/有 GITHUB_OUTPUT 及私账防泄露', async t => {
@@ -364,5 +396,160 @@ test('progress 默认 starCount 路径：fetch 返回 403/429 或超时异常时
     assert.equal(ok.openSourceAssets[0].stars, 33);
 
     await assert.rejects(progress([toolA], { today }));
+  }
+});
+
+test('P1-1 回归：输出目录等于或包含私账文件（含符号链接路径）时拒绝构建并保全原始私账', async t => {
+  const root = await temporary(t);
+  const dataDir = join(root, 'cashflow');
+  const nestedDir = join(dataDir, 'sub');
+  await mkdir(nestedDir, { recursive: true });
+  const ledgerContent = JSON.stringify([{ id: 'keep-me', type: 'income', date: '2027-01-02', amount: 10, channel: 'AI服务', visible: true }]);
+  const directLedger = join(dataDir, 'records.json');
+  const nestedLedger = join(nestedDir, 'records.json');
+  await writeFile(directLedger, ledgerContent);
+  await writeFile(nestedLedger, ledgerContent);
+
+  // 1) --out 直接指向私账所在目录
+  await assert.rejects(
+    runSync({ argv: ['--ledger', directLedger, '--out', dataDir], env: {}, progressOptions: { today: '2027-01-03' } }),
+    /输出目录不能等于或包含账本文件/
+  );
+  assert.equal(await readFile(directLedger, 'utf8'), ledgerContent);
+
+  // 2) --out 指向私账的祖先目录
+  await assert.rejects(
+    runSync({ argv: ['--ledger', nestedLedger, '--out', dataDir], env: {}, progressOptions: { today: '2027-01-03' } }),
+    /输出目录不能等于或包含账本文件/
+  );
+  assert.equal(await readFile(nestedLedger, 'utf8'), ledgerContent);
+
+  // 3) --out 是指向私账父目录的符号链接
+  const outAlias = join(root, 'out-link');
+  await symlink(dataDir, outAlias);
+  await assert.rejects(
+    runSync({ argv: ['--ledger', directLedger, '--out', outAlias], env: {}, progressOptions: { today: '2027-01-03' } }),
+    /输出目录不能等于或包含账本文件/
+  );
+  assert.equal(await readFile(directLedger, 'utf8'), ledgerContent);
+
+  // 4) --ledger 通过符号链接父目录传入，且指向 --out 内部
+  await assert.rejects(
+    runSync({ argv: ['--ledger', join(outAlias, 'records.json'), '--out', dataDir], env: {}, progressOptions: { today: '2027-01-03' } }),
+    /输出目录不能等于或包含账本文件/
+  );
+  assert.equal(await readFile(directLedger, 'utf8'), ledgerContent);
+});
+
+test('P1-2 回归：旧格式多仓库部分失败回退 totalStars 时不写入矛盾的部分单仓 stars', async () => {
+  const today = '2027-01-03';
+  const legacyMulti = {
+    openSourceAssets: [
+      { name: '工具A', repository: toolA.repository },
+      { name: '工具B', repository: toolB.repository }
+    ],
+    months: [
+      { month: '2026-12', impact: { posts: [], totalStars: 35, totalFollowers: null } }
+    ]
+  };
+
+  // A 成功返回 40（大于历史总计 35），B 失败 -> 整体回退 totalStars=35，且不写入矛盾的单仓 stars=40
+  const fallback = await progress([toolA, toolB], {
+    today,
+    previous: legacyMulti,
+    stars: async path => {
+      if (path === 'owner/repoa') return 40;
+      throw new Error('429 rate limit');
+    }
+  });
+  assert.equal(fallback.months.at(-1).impact.totalStars, 35);
+  assert.deepEqual(fallback.openSourceAssets.map(a => 'stars' in a), [false, false]);
+
+  // 下一轮以本轮输出作为 previous，全部失败仍干净回退 35，不被污染
+  const nextRound = await progress([toolA, toolB], {
+    today,
+    previous: fallback,
+    stars: async () => { throw new Error('503'); }
+  });
+  assert.equal(nextRound.months.at(-1).impact.totalStars, 35);
+  assert.deepEqual(nextRound.openSourceAssets.map(a => 'stars' in a), [false, false]);
+});
+
+test('P1-3 与 P2-3 回归：省略 --previous 自动读取 <out>/data/progress.json 保留跨月历史并支持回退，日志文案准确', async t => {
+  const root = await temporary(t);
+  const ledgerPath = join(root, 'records.json');
+  const outDir = join(root, 'site');
+  await writeFile(ledgerPath, JSON.stringify([toolA]));
+
+  // 第 1 次构建（2026-12）：输出目录尚不存在，自动回退模板
+  const dec = await runSync({
+    argv: ['--ledger', ledgerPath, '--out', outDir],
+    env: {},
+    progressOptions: { today: '2026-12-31', stars: async () => 15 }
+  });
+  assert.equal(dec.updated, true);
+  assert.equal(dec.rebuilt, true);
+  assert.match(formatSyncStatus(dec), /已更新/);
+
+  // 第 2 次构建（2027-01）：省略 --previous，自动加载 <out>/data/progress.json 保留 2026-12 历史 Star=15
+  const jan = await runSync({
+    argv: ['--ledger', ledgerPath, '--out', outDir],
+    env: {},
+    progressOptions: { today: '2027-01-03', stars: async () => 22 }
+  });
+  assert.deepEqual(jan.data.months.map(m => [m.month, m.impact.totalStars]), [['2026-12', 15], ['2027-01', 22]]);
+
+  // 第 3 次构建（2027-01）：省略 --previous 且 API 失败，自动从 <out>/data/progress.json 回退 22
+  const apiDown = await runSync({
+    argv: ['--ledger', ledgerPath, '--out', outDir, '--skip-unchanged'],
+    env: {},
+    progressOptions: { today: '2027-01-03', stars: async () => { throw new Error('403'); } }
+  });
+  assert.equal(apiDown.updated, false);
+  assert.equal(apiDown.rebuilt, true);
+  assert.match(formatSyncStatus(apiDown), /数据无变化，已校验并重建输出目录/);
+  const saved = JSON.parse(await readFile(join(outDir, 'data/progress.json'), 'utf8'));
+  assert.deepEqual(saved.months.map(m => [m.month, m.impact.totalStars]), [['2026-12', 15], ['2027-01', 22]]);
+
+  // P2-3：输出目录不存在且 --skip-unchanged 命中未变化时，真正跳过并准确输出日志
+  const freshOut = join(root, 'fresh-site');
+  const skipped = await runSync({
+    argv: ['--ledger', ledgerPath, '--previous', join(outDir, 'data/progress.json'), '--out', freshOut, '--skip-unchanged'],
+    env: {},
+    progressOptions: { today: '2027-01-03', stars: async () => 22 }
+  });
+  assert.equal(skipped.updated, false);
+  assert.equal(skipped.rebuilt, false);
+  assert.match(formatSyncStatus(skipped), /数据无变化，已跳过/);
+
+  // <out>/data/progress.json 损坏时，省略 --previous 仍明确报错，不得静默丢历史
+  await writeFile(join(outDir, 'data/progress.json'), '{corrupted');
+  await assert.rejects(
+    runSync({
+      argv: ['--ledger', ledgerPath, '--out', outDir],
+      env: {},
+      progressOptions: { today: '2027-01-03', stars: async () => 22 }
+    }),
+    /历史快照 JSON 格式错误/
+  );
+});
+
+test('P2-2 回归：progress() 直接调用也拦截非法月份、重复月份、非法仓库与冲突 stars', async () => {
+  const today = '2027-01-03';
+  const badSnapshots = [
+    { months: [{ month: '2026-13', impact: { totalStars: 1 } }] },
+    { months: [{ month: '2026-12', impact: { totalStars: 1 } }, { month: '2026-12', impact: { totalStars: 1 } }] },
+    { months: [], openSourceAssets: [{ repository: 'https://evil.com/a/b', stars: 1 }] },
+    { months: [], openSourceAssets: [{ stars: 1 }] },
+    {
+      months: [],
+      openSourceAssets: [
+        { repository: toolA.repository, stars: 10 },
+        { repository: 'https://github.com/owner/repoa/', stars: 11 }
+      ]
+    }
+  ];
+  for (const previous of badSnapshots) {
+    await assert.rejects(progress([], { today, previous }), /历史 Star 快照格式错误/);
   }
 });

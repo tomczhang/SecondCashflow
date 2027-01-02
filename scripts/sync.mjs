@@ -1,11 +1,13 @@
 import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { repositoryPath } from '../admin/model.js';
 import { progress } from './progress.mjs';
 import template from '../data/progress.json' with { type: 'json' };
 
 const assets = ['index.html', 'styles.css', 'app.js', 'icons.svg', 'admin/index.html',
   'admin/admin.css', 'admin/admin.js', 'admin/model.js', 'admin/draft.js', 'admin/github.js'];
 const payload = 'data/progress.json';
+export const maxPreviousBytes = 5 * 1024 * 1024;
 
 const nonEmpty = value => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
@@ -53,10 +55,11 @@ export function parseSyncArgs(argv = process.argv.slice(2), env = process.env) {
     else if (flag === '--out') outDir = trimmed;
   }
 
+  const resolvedOutDir = outDir ?? nonEmpty(env.OUT_DIR) ?? '_site';
   return {
     ledgerPath: ledgerPath ?? nonEmpty(env.LEDGER_PATH) ?? '.ledger/records.json',
-    previousPath: previousPath ?? nonEmpty(env.PREVIOUS_PATH) ?? null,
-    outDir: outDir ?? nonEmpty(env.OUT_DIR) ?? '_site',
+    previousPath: previousPath ?? nonEmpty(env.PREVIOUS_PATH) ?? join(resolvedOutDir, payload),
+    outDir: resolvedOutDir,
     skipUnchanged: skipFlag || env.GITHUB_EVENT_NAME === 'schedule',
     githubOutput: nonEmpty(env.GITHUB_OUTPUT)
   };
@@ -69,12 +72,17 @@ function validatePreviousSnapshot(data) {
   if (!Array.isArray(data.months)) {
     throw new Error('历史快照结构无效：months 必须为数组');
   }
+  const seenMonths = new Set();
   for (const month of data.months) {
     if (!month || typeof month !== 'object' || Array.isArray(month) ||
-      typeof month.month !== 'string' || !/^\d{4}-\d{2}$/.test(month.month) ||
+      typeof month.month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.month) ||
       !month.impact || typeof month.impact !== 'object' || Array.isArray(month.impact)) {
       throw new Error('历史快照结构无效');
     }
+    if (seenMonths.has(month.month)) {
+      throw new Error('历史快照结构无效：月份重复');
+    }
+    seenMonths.add(month.month);
     const stars = month.impact.totalStars;
     if (stars !== null && (!Number.isSafeInteger(stars) || stars < 0)) {
       throw new Error('历史快照结构无效：totalStars 非法');
@@ -84,13 +92,33 @@ function validatePreviousSnapshot(data) {
     if (!Array.isArray(data.openSourceAssets)) {
       throw new Error('历史快照结构无效：openSourceAssets 必须为数组');
     }
+    const repoStars = new Map();
     for (const asset of data.openSourceAssets) {
       if (!asset || typeof asset !== 'object' || Array.isArray(asset)) {
         throw new Error('历史快照结构无效');
       }
-      if (asset.stars !== undefined && asset.stars !== null &&
-        (!Number.isSafeInteger(asset.stars) || asset.stars < 0)) {
-        throw new Error('历史快照结构无效：openSourceAssets.stars 非法');
+      let repoPath = null;
+      if (asset.repository !== undefined) {
+        if (typeof asset.repository !== 'string') {
+          throw new Error('历史快照结构无效：repository 非法');
+        }
+        try {
+          repoPath = repositoryPath(asset.repository);
+        } catch {
+          throw new Error('历史快照结构无效：repository 非法');
+        }
+      }
+      if (asset.stars !== undefined && asset.stars !== null) {
+        if (!Number.isSafeInteger(asset.stars) || asset.stars < 0) {
+          throw new Error('历史快照结构无效：openSourceAssets.stars 非法');
+        }
+        if (!repoPath) {
+          throw new Error('历史快照结构无效：缺少 repository');
+        }
+        if (repoStars.has(repoPath) && repoStars.get(repoPath) !== asset.stars) {
+          throw new Error('历史快照结构无效：同一仓库 stars 不一致');
+        }
+        repoStars.set(repoPath, asset.stars);
       }
     }
   }
@@ -108,7 +136,7 @@ export async function loadPrevious(previousPath) {
     if (error.code === 'ENOENT') return template;
     throw error;
   }
-  if (!stat.isFile()) throw new Error('历史快照文件无效');
+  if (!stat.isFile() || stat.size > maxPreviousBytes) throw new Error('历史快照文件无效');
 
   let parsed;
   try {
@@ -117,6 +145,30 @@ export async function loadPrevious(previousPath) {
     throw new Error('历史快照 JSON 格式错误');
   }
   return validatePreviousSnapshot(parsed);
+}
+
+async function resolveRealPath(targetPath) {
+  const abs = resolve(targetPath);
+  const missing = [];
+  let current = abs;
+  while (true) {
+    try {
+      const real = await realpath(current);
+      return missing.length ? join(real, ...missing.reverse()) : real;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const parent = dirname(current);
+      if (parent === current) return abs;
+      missing.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isSameOrInside(child, parent) {
+  if (child === parent) return true;
+  const prefix = parent.endsWith(sep) ? parent : parent + sep;
+  return child.startsWith(prefix);
 }
 
 async function verifySite(dir) {
@@ -187,6 +239,10 @@ export async function runSync({
   const { ledgerPath, previousPath, outDir, skipUnchanged, githubOutput } = parseSyncArgs(argv, env);
   const file = await lstat(ledgerPath);
   if (!file.isFile() || file.size > 1000000) throw new Error('账本文件无效');
+  const [ledgerReal, outReal] = await Promise.all([realpath(ledgerPath), resolveRealPath(outDir)]);
+  if (isSameOrInside(ledgerReal, outReal)) {
+    throw new Error('输出目录不能等于或包含账本文件');
+  }
   let rows;
   try {
     rows = JSON.parse(await readFile(ledgerPath, 'utf8'));
@@ -196,19 +252,30 @@ export async function runSync({
   }
   // Preserve closed months' last published Star counts, never infer them from today's numbers.
   const previous = await loadPrevious(previousPath);
+  const existedBefore = Boolean(await lstat(outDir).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }));
   const data = await buildSite(rows, outDir, {
     ...progressOptions,
     previous,
     skipUnchanged
   });
   const updated = Boolean(data);
+  const rebuilt = updated || existedBefore;
   if (githubOutput) {
     await appendFile(githubOutput, 'publish=' + updated + '\n');
   }
-  return { outDir: resolve(outDir), updated, data };
+  return { outDir: resolve(outDir), updated, rebuilt, data };
+}
+
+export function formatSyncStatus({ outDir, updated, rebuilt }) {
+  if (updated) return `构建完成：${outDir}（已更新）`;
+  if (rebuilt) return `构建完成：${outDir}（数据无变化，已校验并重建输出目录）`;
+  return `构建完成：${outDir}（数据无变化，已跳过）`;
 }
 
 if (import.meta.main) {
   const result = await runSync();
-  console.log(`构建完成：${result.outDir}（${result.updated ? '已更新' : '无变化，已跳过'}）`);
+  console.log(formatSyncStatus(result));
 }
