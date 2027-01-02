@@ -1,0 +1,18 @@
+{
+  "type": "task",
+  "date": "2026-12-21",
+  "stage": "剪辑",
+  "summary": "剪口播并核对字幕",
+  "minutes": 90,
+  "waitMinutes": 40,
+  "tools": [
+    { "name": "Whisper", "use": "转写口播", "result": "SRT 字幕" },
+    { "name": "剪映", "use": "剪掉停顿" }
+  ],
+  "pitfall": {
+    "problem": "片尾字幕慢了两秒",
+    "tried": "手动前移字幕",
+    "resolved": false,
+    "avoid": "先定剪再转写"
+  }
+}

@@ -1,4 +1,4 @@
-import { channels, repositoryPath, validate, weekend, shanghaiDay } from '../admin/model.js';
+import { channels, repositoryPath, validate, validateWork, totalMinutes, weekend, shanghaiDay } from '../admin/model.js';
 import template from '../data/progress.json' with { type: 'json' };
 
 export async function starCount(path) {
@@ -14,8 +14,15 @@ export async function starCount(path) {
 const sum = values => [...values].reduce((total, n) => total + n, 0);
 
 // Only the fields explicitly copied here may enter the public dashboard.
-export async function progress(rows, { today = shanghaiDay(), previous = template, stars = starCount } = {}) {
+export async function progress(rows, { today = shanghaiDay(), previous = template, stars = starCount,
+  challengeStart = template.meta.challengeStart ?? null, sample = false } = {}) {
   const { meta, goals } = template;
+  if (challengeStart !== null && (typeof challengeStart !== 'string' ||
+    !/^\d{4}-(0[1-9]|1[0-2])$/.test(challengeStart) || challengeStart < meta.startDate)) {
+    throw new Error('挑战起点应为不早于记账起点的 YYYY-MM');
+  }
+  rows.forEach(validate);
+  validateWork(rows);
   const current = today.slice(0, 7);
   if (current < meta.startDate) throw new Error('起始月份晚于当前月份');
   const months = [];
@@ -23,13 +30,16 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
   const repos = new Set();
   const followers = new Map();
   let prevWeightTenths = null;
-  const history = new Map(previous.months.map(m => [m.month, m.impact.totalStars]));
+  const history = new Map(previous.months.map(m => {
+    const value = m.impact.totalStars;
+    if (value !== null && (!Number.isSafeInteger(value) || value < 0)) throw new Error('历史 Star 快照格式错误');
+    return [m.month, value];
+  }));
   const byMonth = new Map();
   for (const row of rows) {
-    validate(row);
-    if (row.date > today || (['posts', 'tools'].includes(row.type) && row.visible !== true)) continue;
+    if (row.date > today || row.visible !== true) continue;
     const key = row.date.slice(0, 7);
-    if (key < meta.startDate && ['income', 'health'].includes(row.type)) throw new Error('日期早于记账起始月份');
+    if (key < meta.startDate && ['income', 'health', 'task', 'cost', 'review'].includes(row.type)) throw new Error('日期早于记账起始月份');
     const month = key < meta.startDate ? meta.startDate : key;
     if (!byMonth.has(month)) byMonth.set(month, []);
     byMonth.get(month).push(row);
@@ -38,7 +48,10 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
   for (let date = new Date(meta.startDate + '-01'); date.toISOString().slice(0, 7) <= current; date.setUTCMonth(date.getUTCMonth() + 1)) {
     const month = date.toISOString().slice(0, 7);
     const posts = [];
-    const cents = new Map(channels.map(name => [name, 0]));
+    const cents = new Map();
+    let costCents = null;
+    const tasksByDate = new Map();
+    let review = null;
     const days = { sleep: new Map(), exercise: new Map(), family: new Map() };
     const weights = new Map();
     const dailyHealth = new Map();
@@ -47,8 +60,28 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
       const { type, date: day } = row;
       switch (type) {
         case 'income':
-          cents.set(row.channel, cents.get(row.channel) + Math.round(row.amount * 100));
+          cents.set(row.channel, (cents.get(row.channel) ?? 0) + Math.round(row.amount * 100));
           break;
+        case 'cost':
+          costCents = (costCents ?? 0) + Math.round(row.amount * 100);
+          break;
+        case 'review':
+          review = { approved: true, summary: row.summary ?? null, next: row.next ?? null };
+          break;
+        case 'task': {
+          if (!tasksByDate.has(day)) tasksByDate.set(day, []);
+          const pit = row.pitfall;
+          tasksByDate.get(day).push({
+            approved: true, summary: row.summary.trim(), stage: row.stage?.trim() ?? '其他',
+            minutes: row.minutes ?? null, waitMinutes: row.waitMinutes ?? null,
+            tools: (row.tools ?? []).map(tool => ({
+              name: tool.name.trim(), use: tool.use.trim(), result: tool.result ?? null
+            })),
+            pitfall: pit ? { problem: pit.problem, tried: pit.tried ?? null,
+              resolved: pit.resolved, avoid: pit.avoid ?? null } : null
+          });
+          break;
+        }
         case 'posts':
           posts.push({ name: row.name, publishedAt: day, url: row.url, desc: row.desc || '' });
           break;
@@ -69,7 +102,7 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
           if (kcal != null) days.exercise.set(day, kcal > 600);
           if (weightTenths != null) weights.set(day, weightTenths);
           if (row.family != null && weekend(day)) days.family.set(day, Boolean(row.family));
-          if (hours != null || kcal != null || weightTenths != null) {
+          if (row.publishDaily === true && (hours != null || kcal != null || weightTenths != null)) {
             const point = dailyHealth.get(day) || { date: day };
             if (hours != null) point.hours = hours;
             if (kcal != null) point.kcal = kcal;
@@ -108,9 +141,14 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
     } else {
       prevWeightTenths = null;
     }
+    const workDays = [...tasksByDate].map(([date, tasks]) => ({ date, tasks, minutes: totalMinutes(tasks) }));
+    const incomeCents = cents.size ? sum(cents.values()) : null;
     months.push({
-      month, cashflowAmount: sum(cents.values()) / 100,
-      channels: [...cents].map(([name, amount]) => ({ name, amount: amount / 100 })),
+      month, cashflowAmount: incomeCents == null ? null : incomeCents / 100,
+      costAmount: costCents == null ? null : costCents / 100,
+      netAmount: incomeCents == null || costCents == null ? null : (incomeCents - costCents) / 100,
+      channels: channels.filter(name => cents.has(name)).map(name => ({ name, amount: cents.get(name) / 100 })),
+      minutes: totalMinutes(workDays), workDays, review,
       impact: { posts, totalStars, totalFollowers: followers.size ? sum(followers.values()) : null },
       sla,
       weight,
@@ -119,5 +157,5 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
   }
   const links = { ...meta.links };
   if (!openSourceAssets.some(t => t.url === links.insureGuide)) delete links.insureGuide;
-  return { meta: { ...meta, links, updatedAt: today }, goals, openSourceAssets, months };
+  return { meta: { ...meta, ...(sample === true ? { sample: true } : {}), challengeStart, links, updatedAt: today }, goals, openSourceAssets, months };
 }

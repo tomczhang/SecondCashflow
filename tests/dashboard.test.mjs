@@ -9,9 +9,9 @@ import { progress } from '../scripts/progress.mjs';
 import { buildSite } from '../scripts/sync.mjs';
 
 const today = '2027-01-03';
-const income = (date, amount) => ({ type: 'income', id: 'a', date, amount, channel: 'AI工具商单', note: 'PRIVATE' });
-const fan = (date, platform, count) => ({ type: 'followers', id: 'b', date, platform, count });
-const health = (date, hours, kcal, family, weight = null) => ({ type: 'health', id: 'c', date, hours, kcal, family, weight });
+const income = (date, amount) => ({ visible: true, type: 'income', id: 'a', date, amount, channel: 'AI工具商单', note: 'PRIVATE' });
+const fan = (date, platform, count) => ({ visible: true, type: 'followers', id: 'b', date, platform, count });
+const health = (date, hours, kcal, family, weight = null) => ({ visible: true, publishDaily: true, type: 'health', id: 'c', date, hours, kcal, family, weight });
 const post = { id: 'd', type: 'posts', date: today, name: '内容', url: 'https://example.com/post', visible: true };
 const tool = { id: 'e', type: 'tools', date: '2026-12-12', name: '工具', repository: 'https://github.com/Owner/Tool.git', visible: true };
 
@@ -23,7 +23,7 @@ test('上海时间跨月，按分累计收入，按平台沿用最近的粉丝�
   ], { today });
   assert.deepEqual(months.map(m => [m.month, m.cashflowAmount, m.impact.totalFollowers]),
     [['2026-12', 3, 40], ['2027-01', 0.3, 45]]);
-  assert.deepEqual(months[1].channels.map(c => c.amount), [0, 0.3, 0, 0]);
+  assert.deepEqual(months[1].channels.map(c => c.amount), [0.3]);
 });
 
 test('达标按天计数，区分空白与零，拒绝工作日陪娃和重复打卡', async () => {
@@ -122,25 +122,25 @@ test('体重月度汇总：空值、单条、多条、小数精度与跨月变�
 });
 
 test('发布白名单、仓库去重、历史 Star 快照、私有数据过滤', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dashboard-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const calls = [];
-  const data = await progress([
+  const data = await buildSite([
     income(today, 99), health('2027-01-02', 8.95, 789, true), fan(today, 'PRIVATE', 123),
     post, { ...post, name: 'PRIVATE', visible: false }, { ...post, date: '2027-01-04', name: 'PRIVATE' },
     { ...tool, name: 'PRIVATE', visible: false }, tool, { ...tool, name: '工具二', repository: 'https://github.com/owner/tool/' }
-  ], { today, previous: { months: [{ month: '2026-12', impact: { totalStars: 3 } }] },
+  ], dir, { today, previous: { months: [{ month: '2026-12', impact: { totalStars: 3 } }] },
     stars: async path => { calls.push(path); return 8; } });
   assert.deepEqual(calls, ['owner/tool']);
   assert.deepEqual(data.months.map(m => [m.impact.posts.length, m.impact.totalStars]), [[0, 3], [1, 8]]);
   assert.equal(data.openSourceAssets.length, 2);
   assert.equal(data.meta.links.insureGuide, undefined);
   assert.equal(data.openSourceAssets[0].url, tool.repository);
-  const dir = await mkdtemp(join(tmpdir(), 'dashboard-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  await buildSite(data, dir);
   assert.deepEqual((await readdir(dir)).sort(), ['admin', 'app.js', 'data', 'icons.svg', 'index.html', 'styles.css']);
   assert.deepEqual(await readdir(join(dir, 'data')), ['progress.json']);
   const body = await readFile(join(dir, 'data/progress.json'), 'utf8');
-  assert.doesNotMatch(body, /PRIVATE|2027-01-04|review|planned/);
+  assert.doesNotMatch(body, /PRIVATE|2027-01-04|planned/);
+  assert.equal(data.months[1].review, null);
   assert.deepEqual(JSON.parse(body), data);
   // 健康每日趋势只包含不超过 today 的有效数值字段，且按日期升序
   assert.deepEqual(data.months[1].healthDaily, [{ date: '2027-01-02', hours: 8.95, kcal: 789 }]);
@@ -270,12 +270,26 @@ async function mountDashboard(progressData, {
       for (const fn of this.listeners.get(type) || []) fn(ev);
     }
     click() { this.dispatchEvent('click', { target: this }); }
-    focus() {
-      const changed = document.activeElement !== this;
+    focus(opts) {
+      this.lastFocusOpts = opts;
+      const prev = document.activeElement;
+      if (prev === this) return;
       document.activeElement = this;
-      if (changed) this.dispatchEvent('focus', { target: this });
+      if (prev) {
+        let cur = prev;
+        while (cur) {
+          cur.dispatchEvent?.('focusout', { target: prev, relatedTarget: this });
+          cur = cur.parentNode;
+        }
+      }
+      let cur = this;
+      while (cur) {
+        cur.dispatchEvent?.('focusin', { target: this, relatedTarget: prev });
+        cur = cur.parentNode;
+      }
+      this.dispatchEvent('focus', { target: this });
     }
-    scrollIntoView() {}
+    scrollIntoView(opts) { this.lastScrollIntoViewOpts = opts; }
     contains(target) {
       if (target === this) return true;
       return this.children.some(c => c.contains?.(target));
@@ -295,8 +309,12 @@ async function mountDashboard(progressData, {
       return null;
     }
     querySelectorAll(sel) {
-      if (sel === 'button, [tabindex]') {
-        return this.findAll(n => n.tagName === 'button' || n.getAttribute('tabindex') !== null);
+      if (sel.includes('button') && sel.includes('[tabindex]')) {
+        return this.findAll(n =>
+          n.tagName === 'button' || n.tagName === 'summary' ||
+          (n.tagName === 'a' && n.getAttribute('href') !== null) ||
+          n.getAttribute('tabindex') !== null
+        );
       }
       return [];
     }
@@ -315,11 +333,14 @@ async function mountDashboard(progressData, {
     'author', 'site-title', 'site-subtitle', 'privacy-note', 'updated-at', 'city',
     'cashflow-formula', 'footer-tagline', 'hero-title', 'hero-card', 'hero-total', 'footer-links', 'demo-notice',
     'month-picker', 'month-select', 'month-menu', 'month-count', 'current-month',
-    'month-stage', 'month-stage-sep', 'btn-capture', 'btn-exit-capture', 'btn-theme',
+    'work-sample', 'period-label', 'month-stage', 'sample-label', 'month-cost', 'month-net', 'month-minutes',
+    'task-count', 'month-summary', 'month-tools', 'month-pitfall', 'month-next', 'work-totals', 'work-filter', 'work-list', 'btn-capture', 'btn-exit-capture', 'btn-theme',
+    'daily-time-card', 'daily-time-meta', 'btn-all-work', 'daily-time-list', 'daily-time-controls', 'daily-time-prev', 'daily-time-dots', 'daily-time-next',
+    'work-modal', 'work-modal-close',
     'theme-icon', 'circuit-banner', 'circuit-banner-text', 'cashflow-amount',
-    'cashflow-target', 'cashflow-pct', 'next-goal', 'active-channels', 'lit-bills',
+    'cashflow-target', 'cashflow-pct', 'next-goal', 'active-channels',
     'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-legend', 'trend-chart',
-    'health-period', 'sla-grid', 'expense-list', 'expense-head-status', 'expense-stack', 'expense-summary-text', 'cashflow-days',
+    'health-period', 'sla-grid', 'cashflow-days',
     'income-stack', 'channel-mix', 'total-posts', 'total-followers', 'followers-badge',
     'oss-count', 'total-stars', 'recent-posts', 'recent-tools', 'post-list', 'tool-list',
     'health-modal', 'health-modal-ico', 'health-modal-title', 'health-modal-sub',
@@ -329,9 +350,32 @@ async function mountDashboard(progressData, {
   byId.get('trend-chart').clientWidth = 520;
   byId.get('health-line-chart').clientWidth = 600;
   byId.get('health-modal').hidden = true;
+  byId.get('work-modal').hidden = true;
+  byId.get('daily-time-controls').hidden = true;
 
   const appRoot = new FakeNode('div');
   appRoot.className = 'app';
+  const dailyTimeCard = byId.get('daily-time-card');
+  byId.get('btn-all-work').tagName = 'button';
+  byId.get('daily-time-prev').tagName = 'button';
+  byId.get('daily-time-next').tagName = 'button';
+  byId.get('daily-time-controls').append(
+    byId.get('daily-time-prev'),
+    byId.get('daily-time-dots'),
+    byId.get('daily-time-next')
+  );
+  dailyTimeCard.append(
+    byId.get('btn-all-work'),
+    byId.get('daily-time-list'),
+    byId.get('daily-time-controls')
+  );
+  const workModalDialog = new FakeNode('div');
+  workModalDialog.className = 'modal-dialog';
+  workModalDialog.setAttribute('tabindex', '-1');
+  const workCloseBtn = byId.get('work-modal-close');
+  workCloseBtn.tagName = 'button';
+  workModalDialog.append(workCloseBtn, byId.get('work-filter'), byId.get('work-list'));
+  byId.get('work-modal').append(workModalDialog);
   const healthModalDialog = new FakeNode('div');
   healthModalDialog.className = 'modal-dialog';
   healthModalDialog.setAttribute('tabindex', '-1');
@@ -420,11 +464,24 @@ async function mountDashboard(progressData, {
     observe(target) { resizeCallbacks.push({ target, cb: this.cb }); }
   }
 
+  let nextTimerId = 1;
+  const activeIntervals = new Map();
+  const fakeSetInterval = (fn, ms) => {
+    const id = nextTimerId++;
+    activeIntervals.set(id, { fn, ms });
+    return id;
+  };
+  const fakeClearInterval = (id) => {
+    activeIntervals.delete(id);
+  };
+
   const sandbox = {
     window: windowObj,
     document,
     localStorage,
     ResizeObserver: FakeResizeObserver,
+    setInterval: fakeSetInterval,
+    clearInterval: fakeClearInterval,
     location: { search, hostname, hash: '' },
     URL,
     URLSearchParams,
@@ -436,6 +493,10 @@ async function mountDashboard(progressData, {
   await new Promise(r => setImmediate(r));
   return {
     byId, document, documentElement, appRoot, localStorage, trendTabs, healthModalTabs, healthModalScopes,
+    activeIntervals,
+    tickIntervals: () => {
+      for (const entry of Array.from(activeIntervals.values())) entry.fn();
+    },
     triggerResize: (target) => resizeCallbacks.filter(r => r.target === target).forEach(r => r.cb())
   };
 }
@@ -613,7 +674,7 @@ test('P1-4 异常 JSON 结构归一化：缺字段、空 months、负数/超 100
   // 缺 openSourceAssets / meta.title，channels 含 null/负数/超 100%，sla 含非法字符串
   const malformed = await mountDashboard({
     meta: { author: '测试' },
-    goals: { expenseItems: [{ id: 'utilities', name: '水电', amount: 700 }] },
+    goals: { monthlyBaseTarget: 700 },
     months: [{
       month: '2026-12',
       cashflowAmount: 699,
@@ -624,22 +685,10 @@ test('P1-4 异常 JSON 结构归一化：缺字段、空 months、负数/超 100
     }]
   });
 
-  // P2-5: 未点亮账单（699/700）向下取整最高显示 99%，状态写「还差 ¥1」，仅正在推进项带细进度条
-  const expenseList = malformed.byId.get('expense-list');
-  const expenseText = expenseList.textContent;
-  assert.match(expenseText, /还差 ¥1/);
-  assert.match(expenseText, /已覆盖 ¥699（99%）/);
-  const currBars = expenseList.findAll(n => n.classList.contains('expense-curr-bar'));
-  assert.equal(currBars.length, 1);
-  assert.equal(currBars[0].getAttribute('aria-valuenow'), '99');
-  assert.equal(malformed.byId.get('expense-summary-text').textContent, '已覆盖 ¥699 / ¥700');
-  const bar = malformed.byId.get('expense-stack');
-  assert.equal(bar.getAttribute('role'), 'progressbar');
-  assert.equal(bar.getAttribute('aria-valuenow'), '699');
-  assert.equal(bar.getAttribute('aria-valuemax'), '700');
-  const fills = bar.findAll(n => n.classList.contains('expense-progress-fill'));
-  assert.equal(fills.length, 1);
-  assert.ok(parseFloat(fills[0].style.width) > 99 && parseFloat(fills[0].style.width) < 100);
+  // 699/700 向下取整为 99.8%，目标差额 ¥1
+  assert.equal(malformed.byId.get('cashflow-amount').textContent, '¥699');
+  assert.equal(malformed.byId.get('cashflow-target').textContent, '¥700');
+  assert.equal(malformed.byId.get('next-goal').textContent, '距 ¥700 目标还差 ¥1');
 
   // 负渠道钳制为 ¥0，超 100% 渠道钳制为 100%
   const channelText = malformed.byId.get('channel-mix').textContent;
@@ -668,94 +717,15 @@ test('P2-10 禁用 localStorage 时不中断初始化，跟随系统主题并在
   assert.equal(mounted.documentElement.dataset.theme, 'light');
 });
 
-test('账单阶梯连续进度条：填充比例、动态分界刻度位置与超 100% 封顶', async () => {
-  const customExpenses = [
-    { id: 'a', name: '账单A', amount: 1000, desc: '' },
-    { id: 'b', name: '账单B', amount: 3000, desc: '' },
-    { id: 'c', name: '账单C', amount: 6000, desc: '' }
-  ];
-
-  // 45% 进度：10% 刻度已填充（is-filled），40% 刻度已填充（is-filled）
-  const partial = await mountDashboard({
-    ...sampleBase,
-    goals: { ...sampleBase.goals, expenseItems: customExpenses },
-    months: [{ month: '2026-12', cashflowAmount: 4500, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
-  });
-  const bar = partial.byId.get('expense-stack');
-  const fill = bar.findAll(n => n.classList.contains('expense-progress-fill'))[0];
-  assert.equal(fill.style.width, '45%');
-  assert.equal(bar.getAttribute('aria-valuenow'), '4500');
-  assert.equal(bar.getAttribute('aria-valuemax'), '10000');
-  assert.match(bar.getAttribute('aria-label'), /已覆盖 ¥4,500，共 ¥10,000，已点亮 2\/3 项/);
-
-  const ticks = bar.findAll(n => n.classList.contains('expense-tick'));
-  assert.equal(ticks.length, 2);
-  assert.equal(ticks[0].style.left, '10%');
-  assert.equal(ticks[0].classList.contains('is-filled'), true);
-  assert.equal(ticks[1].style.left, '40%');
-  assert.equal(ticks[1].classList.contains('is-filled'), true);
-
-  // 20% 进度：仅 10% 刻度为 is-filled，40% 刻度未填充
-  const low = await mountDashboard({
-    ...sampleBase,
-    goals: { ...sampleBase.goals, expenseItems: customExpenses },
-    months: [{ month: '2026-12', cashflowAmount: 2000, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
-  });
-  const lowTicks = low.byId.get('expense-stack').findAll(n => n.classList.contains('expense-tick'));
-  assert.equal(lowTicks[0].classList.contains('is-filled'), true);
-  assert.equal(lowTicks[1].classList.contains('is-filled'), false);
-
-  // 超过 100%（¥15,000）时进度条封顶 100%，aria-valuenow 封顶 10000
-  const over = await mountDashboard({
-    ...sampleBase,
-    goals: { ...sampleBase.goals, expenseItems: customExpenses },
-    months: [{ month: '2026-12', cashflowAmount: 15000, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
-  });
-  const overBar = over.byId.get('expense-stack');
-  const overFill = overBar.findAll(n => n.classList.contains('expense-progress-fill'))[0];
-  assert.equal(overFill.style.width, '100%');
-  assert.equal(overBar.getAttribute('aria-valuenow'), '10000');
-});
-
-test('P1-1 整数分口径：9999.99 与 699.99 不因四舍五入显示已覆盖或还差 ¥0', async () => {
-  const full8 = [
-    { id: 'utilities', name: '水电物业宽带话费', amount: 700, desc: '' },
-    { id: 'groceries', name: '全家买菜', amount: 2400, desc: '' },
-    { id: 'daily', name: '商超日用', amount: 800, desc: '' },
-    { id: 'commute', name: '养车通勤', amount: 1000, desc: '' },
-    { id: 'child', name: '娃的生活费学费', amount: 600, desc: '' },
-    { id: 'medical', name: '日常医疗', amount: 500, desc: '' },
-    { id: 'social_security', name: '社保', amount: 1400, desc: '' },
-    { id: 'insurance', name: '商业保险', amount: 2600, desc: '' }
-  ];
-
-  // 9999.99 / 10000：保留分、覆盖率 99.9%、仅点亮 7/8、商业保险还差 ¥0.01
+test('P1-1 整数分口径：9999.99 不因四舍五入显示已达成或还差 ¥0', async () => {
+  // 9999.99 / 10000：保留分、覆盖率 99.9%、还差 ¥0.01
   const almostAll = await mountDashboard({
     ...sampleBase,
-    goals: { ...sampleBase.goals, expenseItems: full8 },
     months: [{ month: '2026-12', cashflowAmount: 9999.99, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
   });
   assert.equal(almostAll.byId.get('cashflow-amount').textContent, '¥9,999.99');
   assert.equal(almostAll.byId.get('cashflow-pct').textContent, '99.9%');
-  assert.equal(almostAll.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
-  assert.equal(almostAll.byId.get('lit-bills').textContent, '7/8');
-  assert.equal(almostAll.byId.get('expense-summary-text').textContent, '已覆盖 ¥9,999.99 / ¥10,000');
-  assert.equal(almostAll.byId.get('expense-stack').getAttribute('aria-valuenow'), '9999.99');
-  const lastBillText = almostAll.byId.get('expense-list').children[7].textContent;
-  assert.match(lastBillText, /还差 ¥0\.01/);
-  assert.doesNotMatch(lastBillText, /还差 ¥0(?!\.)/);
-
-  // 699.99 / 700：第一项未点亮，显示还差 ¥0.01 与 99%
-  const almostFirst = await mountDashboard({
-    ...sampleBase,
-    goals: { ...sampleBase.goals, expenseItems: full8 },
-    months: [{ month: '2026-12', cashflowAmount: 699.99, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
-  });
-  assert.equal(almostFirst.byId.get('lit-bills').textContent, '0/8');
-  const firstBill = almostFirst.byId.get('expense-list').children[0];
-  assert.match(firstBill.textContent, /还差 ¥0\.01/);
-  const firstBar = firstBill.findAll(n => n.classList.contains('expense-curr-bar'))[0];
-  assert.equal(firstBar.getAttribute('aria-valuenow'), '99');
+  assert.equal(almostAll.byId.get('next-goal').textContent, '距 ¥10,000 目标还差 ¥0.01');
 });
 
 test('P1-2 异常金额对象（{toString: null}）不抛 TypeError，页面正常降级渲染', async () => {
@@ -763,11 +733,7 @@ test('P1-2 异常金额对象（{toString: null}）不抛 TypeError，页面正�
     ...sampleBase,
     goals: {
       ...sampleBase.goals,
-      monthlyBaseTarget: { toString: null },
-      expenseItems: [
-        { id: 'bad', name: '异常项', amount: { toString: null }, desc: '' },
-        { id: 'good', name: '正常项', amount: 1000, desc: '' }
-      ]
+      monthlyBaseTarget: { toString: null }
     },
     months: [{
       month: '2026-12',
@@ -778,9 +744,8 @@ test('P1-2 异常金额对象（{toString: null}）不抛 TypeError，页面正�
       weight: {}
     }]
   });
-  assert.equal(hostile.byId.get('cashflow-amount').textContent, '¥0');
-  assert.equal(hostile.byId.get('cashflow-target').textContent, '¥1,000');
-  assert.equal(hostile.byId.get('expense-list').children.length, 2);
+  assert.equal(hostile.byId.get('cashflow-amount').textContent, '未记录');
+  assert.equal(hostile.byId.get('cashflow-target').textContent, '¥10,000');
 });
 
 test('P2-1 小值计数指标（Star 最大值为 6）纵轴刻度严格等距整数', async () => {
@@ -802,26 +767,6 @@ test('P2-1 小值计数指标（Star 最大值为 6）纵轴刻度严格等距�
   assert.ok(Number.isInteger(step) && step >= 1);
   for (let i = 1; i < tickTexts.length; i++) {
     assert.equal(tickTexts[i] - tickTexts[i - 1], step, `刻度应严格等距: ${tickTexts.join(',')}`);
-  }
-});
-
-test('P2-2 账单百分比整数分计算无 IEEE-754 浮点误差（203/399/406 ÷ 700）', async () => {
-  const cases = [
-    [203, '29'],
-    [399, '57'],
-    [406, '58']
-  ];
-  for (const [amt, expectedPct] of cases) {
-    const m = await mountDashboard({
-      ...sampleBase,
-      goals: {
-        ...sampleBase.goals,
-        expenseItems: [{ id: 'utilities', name: '水电', amount: 700, desc: '' }]
-      },
-      months: [{ month: '2026-12', cashflowAmount: amt, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
-    });
-    const currBar = m.byId.get('expense-list').findAll(n => n.classList.contains('expense-curr-bar'))[0];
-    assert.equal(currBar.getAttribute('aria-valuenow'), expectedPct, `${amt}/700 应为 ${expectedPct}%`);
   }
 });
 
@@ -851,40 +796,7 @@ test('第3轮 P2-1：?demo=99.9999 复用整数分口径，不出现 ¥9,999.99 
   }, { search: '?demo=99.9999', hostname: 'localhost' });
   assert.equal(mounted.byId.get('cashflow-amount').textContent, '¥9,999.99');
   assert.equal(mounted.byId.get('cashflow-pct').textContent, '99.9%');
-  assert.equal(mounted.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
-});
-
-test('第3轮 P2-2：异常账单金额降级为 0 时不占用下一项，全部无效时差额非负', async () => {
-  // 第一项异常降级为 0，第二项有效账单应成为 current 项
-  const mixed = await mountDashboard({
-    ...sampleBase,
-    goals: {
-      ...sampleBase.goals,
-      expenseItems: [
-        { id: 'bad', name: '异常账单', amount: { toString: null }, desc: '' },
-        { id: 'valid', name: '有效账单', amount: 1000, desc: '' }
-      ]
-    },
-    months: [{ month: '2026-12', cashflowAmount: 200, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
-  });
-  const items = mixed.byId.get('expense-list').children;
-  assert.equal(items[0].classList.contains('current'), false);
-  assert.doesNotMatch(items[0].textContent, /还差 ¥0/);
-  assert.equal(items[1].classList.contains('current'), true);
-  assert.match(items[1].textContent, /还差 ¥800/);
-
-  // 全部账单无效时回退 monthlyBaseTarget，差额不得为负数
-  const allBad = await mountDashboard({
-    ...sampleBase,
-    goals: {
-      ...sampleBase.goals,
-      monthlyBaseTarget: 10000,
-      expenseItems: [{ id: 'bad', name: '异常账单', amount: { toString: null }, desc: '' }]
-    },
-    months: [{ month: '2026-12', cashflowAmount: 500, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
-  });
-  assert.equal(allBad.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥9,500');
-  assert.doesNotMatch(allBad.byId.get('next-goal').textContent, /-/);
+  assert.equal(mounted.byId.get('next-goal').textContent, '距 ¥10,000 目标还差 ¥0.01');
 });
 
 test('移动端顶栏防重叠：品牌区限制在网格轨道内，小屏隐藏截图按钮与窄屏隐藏副标题', async () => {
@@ -1244,4 +1156,354 @@ test('第2轮盲审回归：ResizeObserver保留选中与焦点、阈值取整�
   wideNodes[0].click();
   wideMounted.triggerResize(wideWrap);
   assert.equal(wideWrap.scrollLeft, 0);
+});
+
+test('公开与录屏模式展示零到账、负净额、主动时间及复盘，按工具和状态回看，切月清空筛选', async () => {
+  const { sampleData } = await import('../scripts/preview.mjs');
+  const data = await sampleData();
+  const { byId, document } = await mountDashboard(data, { search: '?recording=1' });
+  const read = id => byId.get(id).textContent;
+  assert.equal(document.body.classList.contains('capture-mode'), true);
+  assert.equal(byId.get('sample-label').hidden, false);
+  assert.equal(read('month-stage'), '挑战第 1 / 12 月');
+  assert.deepEqual(['cashflow-amount', 'month-cost', 'month-net', 'month-minutes'].map(read),
+    ['¥0', '¥48', '−¥48', '2 小时']);
+  assert.match(read('month-summary'), /60 秒样片/);
+  assert.match(read('month-pitfall'), /待解决.*字幕慢/);
+  assert.match(read('month-next'), /先定剪/);
+  assert.match(read('month-tools'), /Whisper、剪映/);
+  byId.get('btn-exit-capture').click();
+  assert.equal(document.body.classList.contains('capture-mode'), false);
+  const filter = label => byId.get('work-filter').children.find(n => n.textContent === label).click();
+  assert.match(read('work-list'), /全日合计 2 小时.*录完第一段/);
+  for (const label of ['Whisper', '剪映', '待解决 1']) {
+    filter(label);
+    assert.equal(byId.get('work-list').children[1].open, true);
+    assert.match(read('work-list'), /40 分钟.*转成带时间码.*剪掉停顿.*未解决.*手动前移.*先锁定/);
+    assert.doesNotMatch(read('work-list'), /录完第一段/);
+  }
+  filter('已解决 0');
+  assert.match(read('work-list'), /没有匹配/);
+  byId.get('month-menu').children[1].click();
+  assert.match(read('month-stage'), /挑战前/);
+  for (const id of ['cashflow-amount', 'month-net', 'month-cost', 'month-pitfall', 'month-next']) {
+    assert.equal(read(id), '未记录');
+  }
+  assert.equal(read('month-summary'), '列出试拍提纲');
+  assert.equal(read('cashflow-pct'), '—');
+  assert.match(read('work-list'), /全日合计 未记录.*全日合计 0 分钟/);
+  byId.get('month-menu').children[0].click();
+  assert.match(read('work-list'), /全日合计 2 小时/);
+  assert.equal(read('cashflow-amount'), '¥0');
+});
+
+test('回看只渲染已确认摘要，拒绝未授权嵌套内容和伪造合计，兼容旧渠道汇总', async () => {
+  const data = { ...sampleBase, months: [{ month: '2027-01', channels: [{ name: '会员收费', amount: 12 }],
+    minutes: 666, review: { summary: 'SECRET' }, workDays: [{ date: '2027-01-01', tasks: [
+      { summary: 'SECRET', minutes: 666, approved: 'true' },
+      { summary: '校对', approved: true, minutes: 0, note: 'SECRET', pitfall: { problem: '重叠', resolved: true } }
+    ] }] }] };
+  const { byId } = await mountDashboard(data);
+  assert.equal(byId.get('cashflow-amount').textContent, '¥12');
+  assert.equal(byId.get('month-stage').textContent, '挑战起点待定');
+  assert.equal(byId.get('month-minutes').textContent, '0 分钟');
+  assert.doesNotMatch([...byId.values()].map(n => n.textContent).join(''), /SECRET/);
+  byId.get('work-filter').children[2].click();
+  assert.match(byId.get('work-list').textContent, /已解决.*重叠/);
+});
+
+test('页面结构：已移除 #expenses 与 #lit-bills，4 大模块与顶栏导航顺序严格一致', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="expenses"|id="expense-stack"|id="expense-list"|id="expense-summary-text"|id="expense-head-status"|id="lit-bills"/);
+
+  // 顶栏导航锚点严格匹配 4 大模块，无失效的 #expenses / #work
+  const navMatch = html.match(/<nav class="nav-dock[\s\S]*?<\/nav>/);
+  assert.ok(navMatch, '应存在顶栏导航');
+  const navHrefs = Array.from(navMatch[0].matchAll(/href="([^"]+)"/g), m => m[1]);
+  assert.deepEqual(navHrefs, ['#overview', '#impact', '#health', '#cashflow-trend']);
+
+  // 4 大模块 DOM 顺序：overview (hero-card + daily-time-card) -> impact -> circuit-banner + health -> cashflow-trend (income + trend)
+  const mainMatch = html.match(/<main[\s\S]*?<\/main>/);
+  assert.ok(mainMatch, '应存在 main 容器');
+  const mainHtml = mainMatch[0];
+  const idxOverview = mainHtml.indexOf('id="overview"');
+  const idxHero = mainHtml.indexOf('id="hero-card"');
+  const idxDailyTime = mainHtml.indexOf('id="daily-time-card"');
+  const idxImpact = mainHtml.indexOf('id="impact"');
+  const idxBanner = mainHtml.indexOf('id="circuit-banner"');
+  const idxHealth = mainHtml.indexOf('id="health"');
+  const idxCashflowTrend = mainHtml.indexOf('id="cashflow-trend"');
+  const idxIncome = mainHtml.indexOf('id="income"');
+  const idxTrend = mainHtml.indexOf('id="trend"');
+  assert.ok(
+    idxOverview > -1 &&
+    idxOverview < idxHero &&
+    idxHero < idxDailyTime &&
+    idxDailyTime < idxImpact &&
+    idxImpact < idxBanner &&
+    idxBanner < idxHealth &&
+    idxHealth < idxCashflowTrend &&
+    idxCashflowTrend < idxIncome &&
+    idxIncome < idxTrend,
+    '主页面 4 大模块及左右分栏 DOM 顺序应严格匹配需求'
+  );
+  assert.match(html, /id="work-modal"[\s\S]*role="dialog"[\s\S]*aria-modal="true"/);
+});
+
+test('每日耗时轮播：<= 3 天不轮播且隐藏控件，> 3 天支持翻页、自动轮播、多条件暂停与切月清理定时器', async () => {
+  const makeDays = (month, count) => Array.from({ length: count }, (_, i) => ({
+    date: `${month}-${String(i + 1).padStart(2, '0')}`,
+    tasks: [{
+      stage: i % 2 === 0 ? '剪辑' : '开发',
+      summary: `${month}第${i + 1}天任务`,
+      minutes: 30 + i * 10,
+      approved: true,
+      tools: [{ name: 'Cursor', use: '写代码' }]
+    }]
+  }));
+
+  // 0 天空态与 3 天均不轮播且隐藏控件
+  const emptyMounted = await mountDashboard({
+    ...sampleBase,
+    months: [{ month: '2027-01', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {}, workDays: [] }]
+  });
+  assert.equal(emptyMounted.byId.get('daily-time-controls').hidden, true);
+  assert.equal(emptyMounted.activeIntervals.size, 0);
+  assert.match(emptyMounted.byId.get('daily-time-list').textContent, /暂无公开每日耗时/);
+
+  const threeMounted = await mountDashboard({
+    ...sampleBase,
+    months: [{ month: '2027-01', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {}, workDays: makeDays('2027-01', 3) }]
+  });
+  assert.equal(threeMounted.byId.get('daily-time-controls').hidden, true);
+  assert.equal(threeMounted.activeIntervals.size, 0);
+  assert.equal(threeMounted.byId.get('daily-time-list').children.length, 3);
+  assert.deepEqual(
+    threeMounted.byId.get('daily-time-list').children.map(n => n.getAttribute('data-date')),
+    ['2027-01-03', '2027-01-02', '2027-01-01']
+  );
+
+  // 2027-01 有 8 天（截取最近 7 天 -> 3 页：3+3+1），2026-12 有 2 天（不轮播）
+  const multi = await mountDashboard({
+    ...sampleBase,
+    months: [
+      { month: '2026-12', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {}, workDays: makeDays('2026-12', 2) },
+      { month: '2027-01', cashflowAmount: 1000, channels: [], impact: { posts: [] }, sla: [], weight: {}, workDays: makeDays('2027-01', 8) }
+    ]
+  });
+
+  // 默认在 2027-01：启用轮播，共 3 页，已启动 1 个定时器
+  assert.equal(multi.byId.get('daily-time-controls').hidden, false);
+  assert.equal(multi.byId.get('daily-time-dots').children.length, 3);
+  assert.equal(multi.activeIntervals.size, 1);
+  assert.deepEqual(
+    multi.byId.get('daily-time-list').children.map(n => n.getAttribute('data-date')),
+    ['2027-01-08', '2027-01-07', '2027-01-06']
+  );
+
+  // 自动轮播翻到第 2 页、第 3 页（最后 1 天：02，最旧的 01 不在近 7 天内）
+  multi.tickIntervals();
+  assert.deepEqual(
+    multi.byId.get('daily-time-list').children.map(n => n.getAttribute('data-date')),
+    ['2027-01-05', '2027-01-04', '2027-01-03']
+  );
+  multi.tickIntervals();
+  assert.deepEqual(
+    multi.byId.get('daily-time-list').children.map(n => n.getAttribute('data-date')),
+    ['2027-01-02']
+  );
+
+  // 上一页 / 下一页按钮
+  multi.byId.get('daily-time-prev').click();
+  assert.deepEqual(
+    multi.byId.get('daily-time-list').children.map(n => n.getAttribute('data-date')),
+    ['2027-01-05', '2027-01-04', '2027-01-03']
+  );
+  multi.byId.get('daily-time-next').click();
+  assert.deepEqual(
+    multi.byId.get('daily-time-list').children.map(n => n.getAttribute('data-date')),
+    ['2027-01-02']
+  );
+
+  // 鼠标悬停暂停，移出恢复
+  multi.byId.get('daily-time-card').dispatchEvent('mouseenter');
+  assert.equal(multi.activeIntervals.size, 0);
+  multi.byId.get('daily-time-card').dispatchEvent('mouseleave');
+  assert.equal(multi.activeIntervals.size, 1);
+
+  // 键盘聚焦暂停，移出恢复
+  multi.byId.get('daily-time-card').dispatchEvent('focusin');
+  assert.equal(multi.activeIntervals.size, 0);
+  multi.byId.get('daily-time-card').dispatchEvent('focusout', { relatedTarget: null });
+  assert.equal(multi.activeIntervals.size, 1);
+
+  // 进入录屏模式暂停，退出恢复
+  multi.byId.get('btn-capture').click();
+  assert.equal(multi.activeIntervals.size, 0);
+  multi.byId.get('btn-exit-capture').click();
+  assert.equal(multi.activeIntervals.size, 1);
+
+  // 切换到 2026-12（仅 2 天）：清理旧定时器且隐藏控件
+  multi.byId.get('month-menu').children[1].click();
+  assert.equal(multi.activeIntervals.size, 0);
+  assert.equal(multi.byId.get('daily-time-controls').hidden, true);
+  assert.deepEqual(
+    multi.byId.get('daily-time-list').children.map(n => n.getAttribute('data-date')),
+    ['2026-12-02', '2026-12-01']
+  );
+
+  // prefers-reduced-motion: reduce 时即使 > 3 天也不启动自动轮播
+  const reduced = await mountDashboard({
+    ...sampleBase,
+    months: [{ month: '2027-01', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {}, workDays: makeDays('2027-01', 5) }]
+  }, { reducedMotion: true });
+  assert.equal(reduced.byId.get('daily-time-controls').hidden, false);
+  assert.equal(reduced.activeIntervals.size, 0);
+});
+
+test('查看全部耗时弹窗：点击入口或单日卡片打开，展示对账与筛选，Escape 关闭并恢复焦点与轮播', async () => {
+  const { sampleData } = await import('../scripts/preview.mjs');
+  const base = await sampleData();
+  // 给 2027-01 补充到 4 天，顺便验证弹窗打开时暂停轮播、关闭后恢复
+  const jan = base.months.at(-1);
+  const extraDays = ['2027-01-03', '2027-01-04', '2027-01-05'].map((date, idx) => ({
+    date,
+    tasks: [{ stage: '开发', summary: `扩展任务${idx + 1}`, minutes: 45, approved: true, tools: [{ name: 'Codex', use: '排查' }] }]
+  }));
+  jan.workDays = [...jan.workDays, ...extraDays];
+
+  const mounted = await mountDashboard(base);
+  const modal = mounted.byId.get('work-modal');
+  assert.equal(modal.hidden, true);
+  assert.equal(mounted.activeIntervals.size, 1);
+
+  // 点击右上角「查看全部耗时」打开弹窗
+  const allBtn = mounted.byId.get('btn-all-work');
+  allBtn.click();
+  assert.equal(modal.hidden, false);
+  assert.equal(mounted.appRoot.inert, true);
+  assert.equal(mounted.document.activeElement, mounted.byId.get('work-modal-close'));
+  assert.equal(mounted.activeIntervals.size, 0);
+
+  // 弹窗内包含本月对账摘要与任务筛选
+  assert.match(mounted.byId.get('month-summary').textContent, /60 秒样片/);
+  assert.match(mounted.byId.get('month-next').textContent, /先定剪/);
+  const codexFilter = mounted.byId.get('work-filter').children.find(n => n.textContent === 'Codex');
+  assert.ok(codexFilter, '筛选栏应包含工具 Codex');
+  codexFilter.click();
+  assert.match(mounted.byId.get('work-list').textContent, /扩展任务1/);
+  assert.doesNotMatch(mounted.byId.get('work-list').textContent, /录完第一段/);
+
+  // 按 Escape 关闭弹窗，焦点回到卡片内入口按钮（保持聚焦暂停），移出卡片后恢复自动轮播
+  mounted.document.dispatchEvent('keydown', { key: 'Escape' });
+  assert.equal(modal.hidden, true);
+  assert.equal(mounted.appRoot.inert, false);
+  assert.equal(mounted.document.activeElement, allBtn);
+  assert.equal(mounted.activeIntervals.size, 0);
+  mounted.byId.get('btn-theme').focus();
+  assert.equal(mounted.activeIntervals.size, 1);
+
+  // 点击轮播中的某一天卡片也可直接打开弹窗，点击遮罩关闭
+  const firstDayCard = mounted.byId.get('daily-time-list').children[0];
+  firstDayCard.click();
+  assert.equal(modal.hidden, false);
+  modal.dispatchEvent('click', { target: modal });
+  assert.equal(modal.hidden, true);
+  assert.equal(mounted.document.activeElement, firstDayCard);
+});
+
+test('盲审 P1/P2 回归：录屏防锁死、单日点击重置筛选、轮播稳高、圆点保焦点、演示停轮播、空态与顶栏布局', async () => {
+  const { sampleData } = await import('../scripts/preview.mjs');
+  const base = await sampleData();
+  const jan = base.months.at(-1);
+  const extraDays = ['2027-01-03', '2027-01-04', '2027-01-05'].map((date, idx) => ({
+    date,
+    tasks: [{ stage: '开发', summary: `扩展任务${idx + 1}`, minutes: 45, approved: true, tools: [{ name: 'Codex', use: '排查' }] }]
+  }));
+  jan.workDays = [...jan.workDays, ...extraDays];
+
+  // P1-1: 录屏模式下点击单日卡片不打开弹窗、不设 appRoot.inert，按钮处于 disabled 且 tabindex="-1"
+  const rec = await mountDashboard(base, { search: '?recording=1' });
+  assert.equal(rec.document.body.classList.contains('capture-mode'), true);
+  const recDayCard = rec.byId.get('daily-time-list').children[0];
+  assert.equal(recDayCard.disabled, true);
+  assert.equal(recDayCard.getAttribute('tabindex'), '-1');
+  recDayCard.click();
+  assert.equal(rec.byId.get('work-modal').hidden, true);
+  assert.equal(rec.appRoot.inert, undefined);
+  // 退出录屏后恢复可点击
+  rec.byId.get('btn-exit-capture').click();
+  const activeDayCard = rec.byId.get('daily-time-list').children[0];
+  assert.equal(activeDayCard.disabled, undefined);
+  assert.equal(activeDayCard.getAttribute('tabindex'), null);
+
+  // P1-2 & P2-1: 先筛选「待解决 1」关闭，再点另一天卡片自动重置为「全部任务」、高亮滚动并同步键盘焦点到目标日期
+  const mounted = await mountDashboard(base);
+  mounted.byId.get('btn-all-work').click();
+  assert.equal(mounted.document.activeElement, mounted.byId.get('work-modal-close'));
+  const pendingFilter = mounted.byId.get('work-filter').children.find(n => n.textContent.startsWith('待解决'));
+  pendingFilter.click();
+  assert.doesNotMatch(mounted.byId.get('work-list').textContent, /2027-01-05/);
+  mounted.byId.get('work-modal-close').click();
+  const day05Card = mounted.byId.get('daily-time-list').children.find(n => n.getAttribute('data-date') === '2027-01-05');
+  day05Card.click();
+  assert.equal(mounted.byId.get('work-filter').children[0].getAttribute('aria-pressed'), 'true');
+  const targetLabel = mounted.byId.get('work-list').children.find(n => n.getAttribute('data-date') === '2027-01-05');
+  assert.ok(targetLabel, '重置为全部任务后应包含目标日期 2027-01-05');
+  assert.equal(targetLabel.classList.contains('is-target'), true);
+  assert.equal(targetLabel.getAttribute('tabindex'), '-1');
+  assert.equal(targetLabel.lastScrollIntoViewOpts?.block, 'start');
+  assert.equal(mounted.document.activeElement, targetLabel);
+  assert.equal(targetLabel.lastFocusOpts?.preventScroll, true);
+  // 按 Tab 时不拦截跳回顶部（允许浏览器沿目标日期自然向下移动焦点）
+  let tabIntercepted = false;
+  mounted.document.dispatchEvent('keydown', { key: 'Tab', preventDefault() { tabIntercepted = true; } });
+  assert.equal(tabIntercepted, false);
+  // 按 Escape 关闭弹窗后焦点回到触发的单日卡片
+  mounted.document.dispatchEvent('keydown', { key: 'Escape' });
+  assert.equal(mounted.byId.get('work-modal').hidden, true);
+  assert.equal(mounted.document.activeElement, day05Card);
+
+  // P1-1 / P1-2 / P1-3 / P2-1 / P2-2: 轮播稳高、防长文本撑破、移动端三行布局与防标签裁切、目标滚动留白
+  assert.equal(mounted.byId.get('daily-time-list').classList.contains('is-carousel'), true);
+  const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-rows:\s*repeat\(3,\s*90px\)/);
+  assert.match(css, /\.daily-time-list\.is-carousel\s*\{\s*grid-template-rows:\s*repeat\(3,\s*110px\)/);
+  assert.match(css, /\.daily-time-tags\s*\{\s*grid-row:\s*2;\s*grid-column:\s*1\s*\/\s*-1/);
+  assert.match(css, /\.daily-time-item\s*\{[^}]*min-width:\s*0/);
+  assert.match(css, /\.daily-time-stage\s*\{[^}]*overflow:\s*hidden[\s\S]*?text-overflow:\s*ellipsis/);
+  assert.match(css, /\.daily-time-tags\s+\.pending\s*\{[^}]*flex:\s*0\s+0\s+auto/);
+  assert.match(css, /\.day-label\s*\{[^}]*scroll-margin-top:/);
+  assert.match(css, /\.daily-time-card\s+\.card-head\s*\{[^}]*flex-wrap:\s*nowrap/);
+
+  // P2-1: 聚焦分页圆点后点击切页，保留同一按钮节点且焦点留在当前圆点（不丢失到外部）
+  const dotsBefore = mounted.byId.get('daily-time-dots').children;
+  const secondDot = dotsBefore[1];
+  secondDot.focus();
+  // 通过冒泡的 focusin 自动暂停轮播
+  assert.equal(mounted.activeIntervals.size, 0);
+  secondDot.click();
+  assert.equal(mounted.byId.get('daily-time-dots').children[1], secondDot);
+  assert.equal(secondDot.getAttribute('aria-pressed'), 'true');
+  assert.equal(mounted.document.activeElement, secondDot);
+  // 焦点移出轮播卡片后自动恢复轮播
+  mounted.byId.get('btn-theme').focus();
+  assert.equal(mounted.activeIntervals.size, 1);
+
+  // P2-2: 演示模式（?demo=1）下隐藏轮播卡片，不启动后台定时器
+  const demoMounted = await mountDashboard(base, { search: '?demo=1', hostname: 'localhost' });
+  assert.equal(demoMounted.document.body.classList.contains('demo'), true);
+  assert.equal(demoMounted.activeIntervals.size, 0);
+
+  // P2-3: 录屏空态下不提示点击已隐藏的「查看全部耗时」按钮，退出录屏后恢复提示
+  const emptyRec = await mountDashboard({
+    ...sampleBase,
+    months: [{ month: '2027-01', cashflowAmount: 0, channels: [], impact: { posts: [] }, sla: [], weight: {}, workDays: [] }]
+  }, { search: '?recording=1' });
+  assert.equal(emptyRec.byId.get('daily-time-list').classList.contains('is-carousel'), false);
+  assert.match(emptyRec.byId.get('daily-time-list').textContent, /暂无公开每日耗时/);
+  assert.doesNotMatch(emptyRec.byId.get('daily-time-list').textContent, /查看全部耗时/);
+  emptyRec.byId.get('btn-exit-capture').click();
+  assert.match(emptyRec.byId.get('daily-time-list').textContent, /查看全部耗时/);
 });

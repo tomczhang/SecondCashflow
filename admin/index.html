@@ -6,6 +6,7 @@
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <link rel="icon" href="../icons.svg">
   <title>汤姆喵 · 记录管理</title>
   <link rel="stylesheet" href="../styles.css">
   <link rel="stylesheet" href="./admin.css">
@@ -22,7 +23,7 @@
       <section id="login" class="panel">
         <span class="mark"><svg aria-hidden="true"><use href="../icons.svg#shield-check"/></svg></span>
         <h1>登录记录后台</h1>
-        <p>仅限汤姆喵本人。登录后可以管理副业收入、创作进度和健康打卡。</p>
+        <p>仅限汤姆喵本人。登录后可以管理每日任务、副业收支、月度复盘与健康打卡。</p>
         <form id="auth" autocomplete="off">
           <label>GitHub 细粒度访问令牌
             <input id="token" type="password" required autocomplete="off" placeholder="github_pat_…" spellcheck="false">
@@ -41,8 +42,16 @@
         <small>令牌直接发往 GitHub API。刷新页面或退出后需重新登录。</small>
       </section>
       <section id="workspace" hidden>
-        <div class="intro"><div><h1>记录管理</h1><p id="today"></p></div><span class="tag">私有账本</span></div>
+        <div class="intro"><div><h1>记录管理</h1><p id="today"></p></div><span id="book-label" class="tag">私有账本</span></div>
         <nav aria-label="记录类型" id="categories"></nav>
+        <details class="draft-panel panel">
+          <summary>导入 AI 草稿 · 人工确认后私有入账</summary>
+          <p>粘贴 AI 生成的 JSON，或按示例输入。仅在本页解析，不会调用模型或自动抓取账单。</p>
+          <label>单条草稿<textarea id="draft" rows="2" placeholder="2026-12-20 剪辑 核对字幕，主动投入30分钟，等待10分钟"></textarea></label>
+          <button id="prepare" type="button">校验并查重</button>
+          <pre id="preview" role="status"></pre>
+          <button id="confirm-draft" type="button" hidden>我已核对，确认私有入账</button>
+        </details>
         <div class="columns">
           <section class="panel">
             <h2 id="editor-title"></h2>
@@ -59,10 +68,18 @@
           <section class="panel records">
             <div class="heading"><h2>历史记录</h2><label><span class="visually-hidden">筛选月份</span><select id="filter"></select></label></div>
             <p id="summary"></p>
+            <div id="task-filters" hidden>
+              <label>Skill / 工具<select id="tool-filter"></select></label>
+              <label>踩坑状态<select id="pit-filter">
+                <option value="">全部任务</option>
+                <option value="false">待解决</option>
+                <option value="true">已解决</option>
+              </select></label>
+            </div>
             <ul id="list"></ul>
           </section>
         </div>
-        <small>官网计划每 30 分钟同步一次，实际发布时间取决于 GitHub Actions。副业收入备注、未勾选公开的草稿与未来日期记录不会发布；睡眠、消耗与体重的每日数值会同步公开用于趋势折线图。</small>
+        <small>同步只刷新页面，不会自动记账。仅明确勾选的摘要进入官网。收支只按月汇总，私人备注、未授权和未来记录不发布。每日健康趋势需要额外勾选。</small>
       </section>
     </main>
   </div>

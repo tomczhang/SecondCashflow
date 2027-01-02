@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>汤姆喵 · 副业现金流进度仪表盘</title>
+  <title>汤姆喵 · 第二现金流实验</title>
   <meta name="description" content="不辞职、不熬夜、不反噬健康，记录一个37岁程序员奶爸靠 AI + 稳健现金流攒出人生选择权的真实月度进度。" />
+  <link rel="icon" href="data:," />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -16,16 +17,15 @@
         </span>
         <span class="brand-text">
           <strong id="author">汤姆喵</strong>
-          <small id="site-title">副业现金流进度仪表盘</small>
+          <small id="site-title">第二现金流实验</small>
         </span>
       </a>
 
       <nav class="nav-dock no-capture" aria-label="页面导航">
         <a href="#overview" aria-current="true">总览</a>
+        <a href="#impact">作品</a>
         <a href="#health">健康</a>
-        <a href="#expenses">账单</a>
-        <a href="#income">来源</a>
-        <a href="#impact">内容</a>
+        <a href="#cashflow-trend">来源与趋势</a>
       </nav>
 
       <div class="utilities no-capture">
@@ -44,7 +44,7 @@
           </div>
         </div>
 
-        <button id="btn-capture" class="icon-btn glass" type="button" title="视频截图模式" aria-label="视频截图模式">
+        <button id="btn-capture" class="icon-btn glass" type="button" title="录屏模式" aria-label="录屏模式">
           <svg aria-hidden="true"><use href="icons.svg#frame-corners"/></svg>
         </button>
 
@@ -52,26 +52,23 @@
           <svg aria-hidden="true"><use id="theme-icon" href="icons.svg#moon"/></svg>
         </button>
       </div>
+      <button id="btn-exit-capture" class="exit-capture-btn hidden" type="button">退出录屏模式</button>
     </header>
 
     <section class="page-head">
       <div class="page-title">
-        <h1 id="page-heading">现金流总览</h1>
-        <p class="scope">
-          <span id="city"></span>家庭每月刚性开销底盘 · 不含房贷和房租
-          <span id="month-stage-sep" class="sep" aria-hidden="true">·</span>
-          <span id="month-stage"></span>
-        </p>
+        <h1 id="page-heading">一年副业实验进度</h1>
+        <p class="scope">不辞职，不熬夜。用业余时间挑战单月到账一万元。</p>
+      </div>
+      <div class="period">
+        <strong id="sample-label" hidden>脱敏测试样例</strong>
+        <b id="period-label"></b>
+        <span id="month-stage"></span>
       </div>
     </section>
 
-    <div id="circuit-banner" class="circuit-banner hidden" role="alert">
-      <strong>健康与陪伴提醒</strong>
-      <span id="circuit-banner-text"></span>
-    </div>
-
     <main class="view dashboard">
-      <section class="grid g-2 spotlight" id="overview" aria-label="家庭刚性月开销覆盖与月度趋势">
+      <section class="grid g-2 spotlight" id="overview" aria-label="副业实际到账与最近每日耗时">
         <article class="card hero" id="hero-card">
           <svg class="silk" viewBox="0 0 640 340" preserveAspectRatio="none" aria-hidden="true">
             <path d="M-20 265 C140 190 290 315 470 215 C555 168 615 170 660 195 L660 360 L-20 360 Z" fill="rgba(255,255,255,0.22)"/>
@@ -83,21 +80,17 @@
               <span class="hero-ico" aria-hidden="true">
                 <svg><use href="icons.svg#lightning-fill"/></svg>
               </span>
-              <span id="hero-title">家庭刚性月开销覆盖进度</span>
+              <span id="hero-title">本月实际副业到账</span>
             </h2>
             <p class="total" id="hero-total">
-              <b class="num" id="cashflow-amount">¥0</b>
+              <b class="num" id="cashflow-amount">未记录</b>
               <span class="total-unit">/ <span id="cashflow-target">¥10,000</span></span>
             </p>
             <p class="goal" id="next-goal"></p>
-            <div class="mini-stats">
-              <span><b class="num" id="active-channels">0</b> 活跃渠道</span>
-              <span><b class="num" id="lit-bills">0/8</b> 已点亮账单</span>
-            </div>
           </div>
 
           <div class="ring" id="hero-ring">
-            <svg id="ring-svg" viewBox="0 0 220 220" role="img" aria-label="家庭刚性月开销覆盖率 0%">
+            <svg id="ring-svg" viewBox="0 0 220 220" role="img" aria-label="到账进度未记录">
               <defs>
                 <linearGradient id="ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
                   <stop offset="0%" stop-color="#ff9345"/>
@@ -111,116 +104,92 @@
               <circle id="ring-progress" class="progress" cx="110" cy="110" r="90" fill="none" stroke="url(#ring-grad)" stroke-width="14" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 110 110)"/>
             </svg>
             <div class="ring-in">
-              <b class="num" id="cashflow-pct">0%</b>
-              <span>开销覆盖率</span>
+              <b class="num" id="cashflow-pct">—</b>
+              <span>目标进度</span>
             </div>
+          </div>
+          <div class="ledger-metrics">
+            <div>副业成本<b id="month-cost" class="num">未记录</b></div>
+            <div>副业净额<b id="month-net" class="num">未记录</b></div>
+            <div>本人主动投入<b id="month-minutes" class="num">未记录</b></div>
           </div>
         </article>
 
-        <article class="card daily no-capture" id="trend">
-          <div class="card-head">
-            <h2>月度趋势</h2>
-            <div class="seg" id="trend-tabs" role="group" aria-label="趋势指标切换">
-              <button type="button" data-metric="cashflow" aria-pressed="true">现金流</button>
-              <button type="button" data-metric="followers" aria-pressed="false" hidden>粉丝</button>
-              <button type="button" data-metric="stars" aria-pressed="false" hidden>Star</button>
-            </div>
-          </div>
-          <div class="trend-summary" id="trend-summary">
-            <div class="trend-headline">
-              <b class="num" id="trend-value">¥0</b>
-              <span id="trend-unit">/ 月</span>
-            </div>
-            <small id="trend-note"></small>
-          </div>
-          <div class="chart-legend" id="trend-legend" hidden></div>
-          <div class="chart-wrap" id="trend-chart"></div>
-        </article>
-      </section>
-
-      <section class="health-section no-capture" id="health" aria-label="本月健康与陪伴">
-        <div class="section-bar">
-          <h2>本月健康与陪伴</h2>
-          <span id="health-period"></span>
-        </div>
-        <div class="grid g-4 vitals" id="sla-grid"></div>
-      </section>
-
-      <section class="bento-lower" aria-label="家庭刚性账单、收入来源与成果">
-        <article class="card expenses-card" id="expenses">
+        <article class="card daily-time-card" id="daily-time-card" aria-labelledby="daily-time-heading">
           <div class="card-head">
             <div>
-              <h2>家庭刚性账单阶梯</h2>
-              <p>从基础生存到高阶兜底，随第二现金流逐级点亮</p>
+              <h2 id="daily-time-heading">最近每日耗时</h2>
+              <p id="daily-time-meta">本月暂无公开耗时</p>
             </div>
-            <span class="chip chip-accent" id="expense-head-status">已点亮 0 / 8 项</span>
+            <button id="btn-all-work" class="daily-time-all-btn no-capture" type="button" aria-haspopup="dialog" aria-controls="work-modal">
+              <span>查看全部耗时</span>
+              <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg>
+            </button>
           </div>
-          <div class="expense-overview">
-            <div class="expense-progress" id="expense-stack" role="progressbar" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="0" aria-label="已覆盖 ¥0，共 ¥10,000，已点亮 0/8 项"></div>
-            <p class="expense-summary-text num" id="expense-summary-text">已覆盖 ¥0 / ¥10,000</p>
+          <div class="daily-time-list" id="daily-time-list" aria-live="polite"></div>
+          <div class="daily-time-controls no-capture" id="daily-time-controls" hidden>
+            <button id="daily-time-prev" class="carousel-btn" type="button" aria-label="上一页">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 18l-6-6 6-6"/>
+              </svg>
+            </button>
+            <div class="carousel-dots" id="daily-time-dots" role="group" aria-label="每日耗时分页"></div>
+            <button id="daily-time-next" class="carousel-btn" type="button" aria-label="下一页">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 18l6-6-6-6"/>
+              </svg>
+            </button>
           </div>
-          <ol id="expense-list" class="expense-list"></ol>
         </article>
+      </section>
 
-        <div class="bento-right no-capture">
-          <article class="card income-card" id="income">
-            <div class="card-head">
-              <div>
-                <h2>本月现金流来源</h2>
-                <p id="cashflow-days"></p>
+      <section class="impact-section no-capture" id="impact" aria-label="累计发布内容与开源工具">
+        <div class="section-bar">
+          <h2>累计发布内容与开源工具</h2>
+          <p class="fan-scope">粉丝起点仅指新视频账号，下方粉丝数为已公开平台合计。</p>
+        </div>
+        <div class="grid g-2 impact-grid">
+          <article class="card impact-card">
+            <div class="impact-top">
+              <div class="impact-title">
+                <span class="metric-ico" style="--c: var(--c-sleep)" aria-hidden="true">
+                  <svg><use href="icons.svg#article"/></svg>
+                </span>
+                <h2>累计发布内容</h2>
               </div>
+              <span class="chip chip-up" id="followers-badge">
+                <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#users-fill"/></svg>
+                粉丝 <b class="num" id="total-followers">—</b>
+              </span>
             </div>
-            <div class="stack income-stack" id="income-stack" role="img" aria-label="收入来源占比条"></div>
-            <div class="channel-mix" id="channel-mix"></div>
-            <div class="income-notes">
-              <p id="cashflow-formula"></p>
-              <p id="privacy-note"></p>
+            <p class="impact-count"><b class="num" id="total-posts">0</b> <span>期</span></p>
+            <div class="list-head">
+              <h3>最近发布</h3>
+              <a href="#posts">全部内容 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
             </div>
+            <ul class="recent-list" id="recent-posts"></ul>
           </article>
 
-          <section class="grid g-2 impact-grid bento-impact" id="impact" aria-label="内容与开源进展">
-            <article class="card impact-card">
-              <div class="impact-top">
-                <div class="impact-title">
-                  <span class="metric-ico" style="--c: var(--c-sleep)" aria-hidden="true">
-                    <svg><use href="icons.svg#article"/></svg>
-                  </span>
-                  <h2>累计发布内容</h2>
-                </div>
-                <span class="chip chip-up" id="followers-badge">
-                  <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#users-fill"/></svg>
-                  粉丝 <b class="num" id="total-followers">—</b>
+          <article class="card impact-card">
+            <div class="impact-top">
+              <div class="impact-title">
+                <span class="metric-ico" style="--c: var(--c-body)" aria-hidden="true">
+                  <svg><use href="icons.svg#code"/></svg>
                 </span>
+                <h2>开源工具</h2>
               </div>
-              <p class="impact-count"><b class="num" id="total-posts">0</b> <span>期</span></p>
-              <div class="list-head">
-                <h3>最近发布</h3>
-                <a href="#posts">全部内容 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
-              </div>
-              <ul class="recent-list" id="recent-posts"></ul>
-            </article>
-
-            <article class="card impact-card">
-              <div class="impact-top">
-                <div class="impact-title">
-                  <span class="metric-ico" style="--c: var(--c-body)" aria-hidden="true">
-                    <svg><use href="icons.svg#code"/></svg>
-                  </span>
-                  <h2>开源工具</h2>
-                </div>
-                <span class="chip chip-warn" title="已上线工具的 GitHub Star 合计">
-                  <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#star-fill"/></svg>
-                  Star <b class="num" id="total-stars">—</b>
-                </span>
-              </div>
-              <p class="impact-count"><b class="num" id="oss-count">0</b> <span>个</span></p>
-              <div class="list-head">
-                <h3>最近上线</h3>
-                <a href="#tools">全部工具 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
-              </div>
-              <ul class="recent-list" id="recent-tools"></ul>
-            </article>
-          </section>
+              <span class="chip chip-warn" title="已上线工具的 GitHub Star 合计">
+                <svg class="chip-ico" aria-hidden="true"><use href="icons.svg#star-fill"/></svg>
+                Star <b class="num" id="total-stars">—</b>
+              </span>
+            </div>
+            <p class="impact-count"><b class="num" id="oss-count">0</b> <span>个</span></p>
+            <div class="list-head">
+              <h3>最近上线</h3>
+              <a href="#tools">全部工具 <svg aria-hidden="true"><use href="icons.svg#arrow-right"/></svg></a>
+            </div>
+            <ul class="recent-list" id="recent-tools"></ul>
+          </article>
         </div>
       </section>
 
@@ -239,6 +208,59 @@
         </div>
         <ul id="tool-list"></ul>
       </section>
+
+      <div id="circuit-banner" class="no-capture circuit-banner hidden" role="alert">
+        <strong>健康与陪伴提醒</strong>
+        <span id="circuit-banner-text"></span>
+      </div>
+
+      <section class="health-section no-capture" id="health" aria-label="本月健康与陪伴">
+        <div class="section-bar">
+          <h2>本月健康与陪伴</h2>
+          <span id="health-period"></span>
+        </div>
+        <div class="grid g-4 vitals" id="sla-grid"></div>
+      </section>
+
+      <section class="grid g-2 no-capture" id="cashflow-trend" aria-label="本月现金流来源与月度趋势">
+        <article class="card income-card" id="income">
+          <div class="card-head">
+            <div>
+              <h2>本月现金流来源</h2>
+              <p id="cashflow-days"></p>
+            </div>
+          </div>
+          <div class="stack income-stack" id="income-stack" role="img" aria-label="收入来源占比条"></div>
+          <div class="channel-mix" id="channel-mix"></div>
+          <div class="mini-stats">
+            <span><b class="num" id="active-channels">0</b> 活跃渠道</span>
+          </div>
+          <div class="income-notes">
+            <p id="cashflow-formula"></p>
+            <p id="privacy-note"></p>
+          </div>
+        </article>
+
+        <article class="card daily no-capture" id="trend">
+          <div class="card-head">
+            <h2>月度趋势</h2>
+            <div class="seg" id="trend-tabs" role="group" aria-label="趋势指标切换">
+              <button type="button" data-metric="cashflow" aria-pressed="true">到账</button>
+              <button type="button" data-metric="followers" aria-pressed="false" hidden>粉丝</button>
+              <button type="button" data-metric="stars" aria-pressed="false" hidden>Star</button>
+            </div>
+          </div>
+          <div class="trend-summary" id="trend-summary">
+            <div class="trend-headline">
+              <b class="num" id="trend-value">—</b>
+              <span id="trend-unit">/ 月</span>
+            </div>
+            <small id="trend-note"></small>
+          </div>
+          <div class="chart-legend" id="trend-legend" hidden></div>
+          <div class="chart-wrap" id="trend-chart"></div>
+        </article>
+      </section>
     </main>
 
     <footer class="footer no-capture">
@@ -248,8 +270,6 @@
       </div>
       <div class="footer-links" id="footer-links"></div>
     </footer>
-
-    <button id="btn-exit-capture" class="exit-capture-btn hidden" type="button">退出视频截图模式</button>
   </div>
 
   <div id="health-modal" class="modal-backdrop no-capture" hidden>
@@ -290,6 +310,51 @@
 
       <div class="health-line-wrap" id="health-line-chart"></div>
       <p class="health-modal-note" id="health-modal-note" hidden></p>
+    </div>
+  </div>
+
+  <div id="work-modal" class="modal-backdrop no-capture" hidden>
+    <div class="modal-dialog work-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="work-modal-title" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-title-group">
+          <span class="metric-ico" style="--c: var(--c-steps)" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 7v5l3 2"/>
+            </svg>
+          </span>
+          <div>
+            <h2 id="work-modal-title">本月全部耗时与对账 <small id="work-sample" hidden>脱敏测试样例</small></h2>
+            <p class="modal-sub" id="work-totals"></p>
+          </div>
+        </div>
+        <button id="work-modal-close" class="icon-btn modal-close" type="button" aria-label="关闭全部耗时" title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <section class="work-modal-recap recap" id="recap" aria-label="本月对账">
+        <div class="card-head">
+          <h3>本月对账</h3>
+          <span id="task-count"></span>
+        </div>
+        <dl>
+          <div><dt>做了什么</dt><dd id="month-summary"></dd></div>
+          <div><dt>Skill / 工具</dt><dd id="month-tools"></dd></div>
+          <div><dt>踩了什么坑</dt><dd id="month-pitfall"></dd></div>
+          <div><dt>下月调整</dt><dd id="month-next"></dd></div>
+        </dl>
+      </section>
+
+      <section class="work-modal-tasks work" aria-label="每日耗时明细">
+        <div class="card-head">
+          <h3>每日耗时明细</h3>
+          <div id="work-filter" role="group" aria-label="按工具或踩坑状态查看"></div>
+        </div>
+        <div id="work-list"></div>
+      </section>
     </div>
   </div>
 
