@@ -9,9 +9,9 @@ import { progress } from '../scripts/progress.mjs';
 import { buildSite } from '../scripts/sync.mjs';
 
 const today = '2027-01-03';
-const income = (date, amount) => ({ type: 'income', id: 'a', date, amount, channel: 'AI工具商单', note: 'PRIVATE' });
-const fan = (date, platform, count) => ({ type: 'followers', id: 'b', date, platform, count });
-const health = (date, hours, kcal, family, weight = null) => ({ type: 'health', id: 'c', date, hours, kcal, family, weight });
+const income = (date, amount) => ({ visible: true, type: 'income', id: 'a', date, amount, channel: 'AI工具商单', note: 'PRIVATE' });
+const fan = (date, platform, count) => ({ visible: true, type: 'followers', id: 'b', date, platform, count });
+const health = (date, hours, kcal, family, weight = null) => ({ visible: true, publishDaily: true, type: 'health', id: 'c', date, hours, kcal, family, weight });
 const post = { id: 'd', type: 'posts', date: today, name: '内容', url: 'https://example.com/post', visible: true };
 const tool = { id: 'e', type: 'tools', date: '2026-12-12', name: '工具', repository: 'https://github.com/Owner/Tool.git', visible: true };
 
@@ -23,7 +23,7 @@ test('上海时间跨月，按分累计收入，按平台沿用最近的粉丝�
   ], { today });
   assert.deepEqual(months.map(m => [m.month, m.cashflowAmount, m.impact.totalFollowers]),
     [['2026-12', 3, 40], ['2027-01', 0.3, 45]]);
-  assert.deepEqual(months[1].channels.map(c => c.amount), [0, 0.3, 0, 0]);
+  assert.deepEqual(months[1].channels.map(c => c.amount), [0.3]);
 });
 
 test('达标按天计数，区分空白与零，拒绝工作日陪娃和重复打卡', async () => {
@@ -122,25 +122,25 @@ test('体重月度汇总：空值、单条、多条、小数精度与跨月变�
 });
 
 test('发布白名单、仓库去重、历史 Star 快照、私有数据过滤', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dashboard-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const calls = [];
-  const data = await progress([
+  const data = await buildSite([
     income(today, 99), health('2027-01-02', 8.95, 789, true), fan(today, 'PRIVATE', 123),
     post, { ...post, name: 'PRIVATE', visible: false }, { ...post, date: '2027-01-04', name: 'PRIVATE' },
     { ...tool, name: 'PRIVATE', visible: false }, tool, { ...tool, name: '工具二', repository: 'https://github.com/owner/tool/' }
-  ], { today, previous: { months: [{ month: '2026-12', impact: { totalStars: 3 } }] },
+  ], dir, { today, previous: { months: [{ month: '2026-12', impact: { totalStars: 3 } }] },
     stars: async path => { calls.push(path); return 8; } });
   assert.deepEqual(calls, ['owner/tool']);
   assert.deepEqual(data.months.map(m => [m.impact.posts.length, m.impact.totalStars]), [[0, 3], [1, 8]]);
   assert.equal(data.openSourceAssets.length, 2);
   assert.equal(data.meta.links.insureGuide, undefined);
   assert.equal(data.openSourceAssets[0].url, tool.repository);
-  const dir = await mkdtemp(join(tmpdir(), 'dashboard-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  await buildSite(data, dir);
   assert.deepEqual((await readdir(dir)).sort(), ['admin', 'app.js', 'data', 'icons.svg', 'index.html', 'styles.css']);
   assert.deepEqual(await readdir(join(dir, 'data')), ['progress.json']);
   const body = await readFile(join(dir, 'data/progress.json'), 'utf8');
-  assert.doesNotMatch(body, /PRIVATE|2027-01-04|review|planned/);
+  assert.doesNotMatch(body, /PRIVATE|2027-01-04|planned/);
+  assert.equal(data.months[1].review, null);
   assert.deepEqual(JSON.parse(body), data);
   // 健康每日趋势只包含不超过 today 的有效数值字段，且按日期升序
   assert.deepEqual(data.months[1].healthDaily, [{ date: '2027-01-02', hours: 8.95, kcal: 789 }]);
@@ -315,7 +315,8 @@ async function mountDashboard(progressData, {
     'author', 'site-title', 'site-subtitle', 'privacy-note', 'updated-at', 'city',
     'cashflow-formula', 'footer-tagline', 'hero-title', 'hero-card', 'hero-total', 'footer-links', 'demo-notice',
     'month-picker', 'month-select', 'month-menu', 'month-count', 'current-month',
-    'month-stage', 'month-stage-sep', 'btn-capture', 'btn-exit-capture', 'btn-theme',
+    'work-sample', 'period-label', 'month-stage', 'sample-label', 'month-cost', 'month-net', 'month-minutes',
+    'task-count', 'month-summary', 'month-tools', 'month-pitfall', 'month-next', 'work-totals', 'work-filter', 'work-list', 'btn-capture', 'btn-exit-capture', 'btn-theme',
     'theme-icon', 'circuit-banner', 'circuit-banner-text', 'cashflow-amount',
     'cashflow-target', 'cashflow-pct', 'next-goal', 'active-channels', 'lit-bills',
     'ring-svg', 'ring-progress', 'trend-value', 'trend-unit', 'trend-note', 'trend-legend', 'trend-chart',
@@ -737,7 +738,7 @@ test('P1-1 整数分口径：9999.99 与 699.99 不因四舍五入显示已覆�
   });
   assert.equal(almostAll.byId.get('cashflow-amount').textContent, '¥9,999.99');
   assert.equal(almostAll.byId.get('cashflow-pct').textContent, '99.9%');
-  assert.equal(almostAll.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
+  assert.equal(almostAll.byId.get('next-goal').textContent, '距 ¥10,000 目标还差 ¥0.01');
   assert.equal(almostAll.byId.get('lit-bills').textContent, '7/8');
   assert.equal(almostAll.byId.get('expense-summary-text').textContent, '已覆盖 ¥9,999.99 / ¥10,000');
   assert.equal(almostAll.byId.get('expense-stack').getAttribute('aria-valuenow'), '9999.99');
@@ -778,7 +779,7 @@ test('P1-2 异常金额对象（{toString: null}）不抛 TypeError，页面正�
       weight: {}
     }]
   });
-  assert.equal(hostile.byId.get('cashflow-amount').textContent, '¥0');
+  assert.equal(hostile.byId.get('cashflow-amount').textContent, '未记录');
   assert.equal(hostile.byId.get('cashflow-target').textContent, '¥1,000');
   assert.equal(hostile.byId.get('expense-list').children.length, 2);
 });
@@ -851,7 +852,7 @@ test('第3轮 P2-1：?demo=99.9999 复用整数分口径，不出现 ¥9,999.99 
   }, { search: '?demo=99.9999', hostname: 'localhost' });
   assert.equal(mounted.byId.get('cashflow-amount').textContent, '¥9,999.99');
   assert.equal(mounted.byId.get('cashflow-pct').textContent, '99.9%');
-  assert.equal(mounted.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥0.01');
+  assert.equal(mounted.byId.get('next-goal').textContent, '距 ¥10,000 目标还差 ¥0.01');
 });
 
 test('第3轮 P2-2：异常账单金额降级为 0 时不占用下一项，全部无效时差额非负', async () => {
@@ -883,7 +884,7 @@ test('第3轮 P2-2：异常账单金额降级为 0 时不占用下一项，全�
     },
     months: [{ month: '2026-12', cashflowAmount: 500, channels: [], impact: { posts: [] }, sla: [], weight: {} }]
   });
-  assert.equal(allBad.byId.get('next-goal').textContent, '距 ¥10,000 底盘还差 ¥9,500');
+  assert.equal(allBad.byId.get('next-goal').textContent, '距 ¥10,000 目标还差 ¥9,500');
   assert.doesNotMatch(allBad.byId.get('next-goal').textContent, /-/);
 });
 
@@ -1244,4 +1245,59 @@ test('第2轮盲审回归：ResizeObserver保留选中与焦点、阈值取整�
   wideNodes[0].click();
   wideMounted.triggerResize(wideWrap);
   assert.equal(wideWrap.scrollLeft, 0);
+});
+
+test('公开与录屏模式展示零到账、负净额、主动时间及复盘，按工具和状态回看，切月清空筛选', async () => {
+  const { sampleData } = await import('../scripts/preview.mjs');
+  const data = await sampleData();
+  const { byId, document } = await mountDashboard(data, { search: '?recording=1' });
+  const read = id => byId.get(id).textContent;
+  assert.equal(document.body.classList.contains('capture-mode'), true);
+  assert.equal(byId.get('sample-label').hidden, false);
+  assert.equal(read('month-stage'), '挑战第 1 / 12 月');
+  assert.deepEqual(['cashflow-amount', 'month-cost', 'month-net', 'month-minutes'].map(read),
+    ['¥0', '¥48', '−¥48', '2 小时']);
+  assert.match(read('month-summary'), /60 秒样片/);
+  assert.match(read('month-pitfall'), /待解决.*字幕慢/);
+  assert.match(read('month-next'), /先定剪/);
+  assert.match(read('month-tools'), /Whisper、剪映/);
+  byId.get('btn-exit-capture').click();
+  assert.equal(document.body.classList.contains('capture-mode'), false);
+  const filter = label => byId.get('work-filter').children.find(n => n.textContent === label).click();
+  assert.match(read('work-list'), /全日合计 2 小时.*录完第一段/);
+  for (const label of ['Whisper', '剪映', '待解决 1']) {
+    filter(label);
+    assert.equal(byId.get('work-list').children[1].open, true);
+    assert.match(read('work-list'), /40 分钟.*转成带时间码.*剪掉停顿.*未解决.*手动前移.*先锁定/);
+    assert.doesNotMatch(read('work-list'), /录完第一段/);
+  }
+  filter('已解决 0');
+  assert.match(read('work-list'), /没有匹配/);
+  byId.get('month-menu').children[1].click();
+  assert.match(read('month-stage'), /挑战前/);
+  for (const id of ['cashflow-amount', 'month-net', 'month-cost', 'month-pitfall', 'month-next']) {
+    assert.equal(read(id), '未记录');
+  }
+  assert.equal(read('month-summary'), '列出试拍提纲');
+  assert.equal(read('cashflow-pct'), '—');
+  assert.equal(byId.get('expense-stack').getAttribute('aria-valuenow'), null);
+  assert.match(read('work-list'), /全日合计 未记录.*全日合计 0 分钟/);
+  byId.get('month-menu').children[0].click();
+  assert.match(read('work-list'), /全日合计 2 小时/);
+  assert.equal(read('cashflow-amount'), '¥0');
+});
+
+test('回看只渲染已确认摘要，拒绝未授权嵌套内容和伪造合计，兼容旧渠道汇总', async () => {
+  const data = { ...sampleBase, months: [{ month: '2027-01', channels: [{ name: '会员收费', amount: 12 }],
+    minutes: 666, review: { summary: 'SECRET' }, workDays: [{ date: '2027-01-01', tasks: [
+      { summary: 'SECRET', minutes: 666, approved: 'true' },
+      { summary: '校对', approved: true, minutes: 0, note: 'SECRET', pitfall: { problem: '重叠', resolved: true } }
+    ] }] }] };
+  const { byId } = await mountDashboard(data);
+  assert.equal(byId.get('cashflow-amount').textContent, '¥12');
+  assert.equal(byId.get('month-stage').textContent, '挑战起点待定');
+  assert.equal(byId.get('month-minutes').textContent, '0 分钟');
+  assert.doesNotMatch([...byId.values()].map(n => n.textContent).join(''), /SECRET/);
+  byId.get('work-filter').children[2].click();
+  assert.match(byId.get('work-list').textContent, /已解决.*重叠/);
 });

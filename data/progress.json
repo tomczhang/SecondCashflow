@@ -1,134 +1,83 @@
 {
   "meta": {
-    "title": "汤姆喵 · 副业现金流进度仪表盘",
-    "subtitle": "不辞职、不熬夜、不反噬健康，记录一个普通家庭攒出选择权的真实进度",
+    "title": "汤姆喵 · 第二现金流实验",
+    "subtitle": "不辞职，不熬夜。用一年时间，挑战单月副业到账一万元。",
     "author": "汤姆喵",
     "tagline": "接受亏欠，小满即万全",
-    "privacyNote": "仅公开副业收入月度汇总、项目进展与健康打卡趋势（睡眠、消耗、体重），不公开主业工资、存量资产与私人备注。",
+    "privacyNote": "仅展示已确认公开的汇总和任务摘要。收支明细与私人备注留在私账。",
     "startDate": "2026-12",
     "updatedAt": "2026-12-20",
     "links": {
-      "github": "https://github.com/tomczhang/SecondCashflow",
-      "insureGuide": "https://tomczhang.github.io/HowToInsureBetter/"
-    }
+      "github": "https://github.com/tomczhang/SecondCashflow"
+    },
+    "challengeStart": null
   },
   "goals": {
     "currency": "¥",
-    "city": "杭州",
     "monthlyBaseTarget": 10000,
-    "cashflowTitle": "家庭刚性月开销覆盖进度",
-    "cashflowFormula": "开销覆盖率 = 本月非工资现金流 ÷ 家庭每月刚性开销（不含房贷和房租）",
+    "cashflowTitle": "本月实际副业到账",
+    "cashflowFormula": "按月汇总已公开的实际到账与实付成本。净额为到账减成本，缺一项则不计算。万元目标参考家庭刚性开销，不含房贷和房租。",
     "expenseItems": [
       {
         "id": "utilities",
         "name": "水电物业宽带话费",
         "shortLabel": "水电物业",
-        "amount": 700,
-        "desc": "小区物业、水电燃气（冬夏摊平）及全家宽带手机话费"
+        "amount": 700
       },
       {
         "id": "groceries",
         "name": "全家买菜",
         "shortLabel": "全家买菜",
-        "amount": 2400,
-        "desc": "一家三口每日生鲜蔬果肉蛋奶，先稳住一日三餐"
+        "amount": 2400
       },
       {
         "id": "daily",
         "name": "商超日用",
         "shortLabel": "商超日用",
-        "amount": 800,
-        "desc": "米面粮油、纸巾洗护及居家日常消耗品补货"
+        "amount": 800
       },
       {
         "id": "commute",
         "name": "养车通勤",
         "shortLabel": "养车通勤",
-        "amount": 1000,
-        "desc": "停车费、充电/油费、车险保养月摊及地铁打车"
+        "amount": 1000
       },
       {
         "id": "child",
         "name": "娃的生活费学费",
         "shortLabel": "娃的开销",
-        "amount": 600,
-        "desc": "公立学校伙食与学杂费用很低，叠加日常文具绘本与零星开支"
+        "amount": 600
       },
       {
         "id": "medical",
         "name": "日常医疗",
         "shortLabel": "日常医疗",
-        "amount": 500,
-        "desc": "家庭常备药、感冒发烧门诊自费与基础体检补充"
+        "amount": 500
       },
       {
         "id": "social_security",
         "name": "社保",
         "shortLabel": "社保",
-        "amount": 1400,
-        "desc": "按杭州灵活就业个人社保口径预留，攒出不依赖班味的底层底气"
+        "amount": 1400
       },
       {
         "id": "insurance",
         "name": "商业保险",
         "shortLabel": "商业保险",
-        "amount": 2600,
-        "desc": "全家重疾/医疗/意外/定寿等保障年缴约 3.1W 按月摊销（EP01 方案）"
+        "amount": 2600
       }
     ]
   },
-  "openSourceAssets": [
-    {
-      "id": "EP01",
-      "name": "HowToInsureBetter · 高性价比家庭保险指南",
-      "desc": "家庭保险配置优先级、成本锚点、避坑清单与 AI 审合同 Prompt",
-      "status": "live",
-      "url": "https://tomczhang.github.io/HowToInsureBetter/",
-      "repository": "https://github.com/tomczhang/HowToInsureBetter",
-      "launchedAt": "2026-12"
-    },
-    {
-      "id": "EP02",
-      "name": "打工人公司保险隐藏福利自查表",
-      "desc": "买商业险前先薅满企补与医保杠杆的清单模板",
-      "status": "building",
-      "url": "",
-      "launchedAt": ""
-    },
-    {
-      "id": "EP03",
-      "name": "波动率陷阱与最优仓位计算器",
-      "desc": "用数学公式算清普通人控仓留现金的交互小工具",
-      "status": "planned",
-      "url": "",
-      "launchedAt": ""
-    },
-    {
-      "id": "EP05",
-      "name": "一人创意团队 AI 工作流开源模板",
-      "desc": "在职奶爸每天 1 小时低精力跑通多平台内容分发的 Skill 套件",
-      "status": "planned",
-      "url": "",
-      "launchedAt": ""
-    }
-  ],
+  "openSourceAssets": [],
   "months": [
     {
       "month": "2026-12",
-      "label": "2026年12月 · 起步基线",
-      "stage": "第 0 个月 · 建档发枪",
-      "cashflowAmount": 0,
-      "channels": [
-        { "name": "平台激励", "amount": 0 },
-        { "name": "AI工具商单", "amount": 0 },
-        { "name": "会员收费", "amount": 0 },
-        { "name": "其他杂项", "amount": 0 }
-      ],
+      "cashflowAmount": null,
+      "channels": [],
       "impact": {
         "posts": [],
-        "totalStars": 0,
-        "totalFollowers": 14000,
-        "followersNote": "含公众号已有的 1.4 万粉丝"
+        "totalStars": null,
+        "totalFollowers": null
       },
       "sla": [
         {
@@ -167,18 +116,10 @@
         "days": 0
       },
       "healthDaily": [],
-      "review": {
-        "summary": "先把尺子立好，再下场跑步。这个月完成个人品牌定位、EP01《家庭保险避坑》母稿与 HowToInsureBetter 开源手册，建好这个公开进度看板，不靠主观打分，用真实增量 + 客观 SLA 约束自己。",
-        "done": [
-          "上线首份开源手册 HowToInsureBetter，跑通 Oil 式免费引流资产模板",
-          "确定「先 C 后 A」冷启动策略与低精力口播流水线",
-          "上线 SecondCashflow 公开进度条，立住隐私边界与 P1 睡眠熔断规则"
-        ],
-        "next": [
-          "降维轻装录完 EP01 家庭保险真人口播并完成多平台首波齐发",
-          "连续测试 EP02/EP03/AI 职场选题，盯紧收藏率与评论区追问做变体承接"
-        ]
-      }
+      "costAmount": null,
+      "netAmount": null,
+      "minutes": null,
+      "workDays": []
     }
   ]
 }

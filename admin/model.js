@@ -1,6 +1,7 @@
-export const channels = ['平台激励', 'AI工具商单', '会员收费', '其他杂项'];
+export const channels = ['平台激励', 'AI工具商单', '会员收费', '其他杂项', '商单', 'AI服务', '产品'];
 export const categories = {
-  income: '副业收入', posts: '发布内容', tools: '开源工具', followers: '粉丝记录', health: '健康打卡'
+  task: '每日任务', income: '副业收入', cost: '副业成本', review: '月度复盘',
+  posts: '发布内容', tools: '开源工具', followers: '粉丝记录', health: '健康打卡'
 };
 
 export function shanghaiDay(date = new Date()) {
@@ -42,20 +43,51 @@ function numeric(value, max, scale = 1) {
 }
 
 export function validate(row) {
+  check(row && typeof row === 'object', '记录格式不正确');
   const { type, date, id } = row;
+  check(typeof type === 'string' && (row.visible === undefined || typeof row.visible === 'boolean'), '请检查类型与公开授权');
   check(Object.hasOwn(categories, type) && typeof id === 'string' && id.length, '记录格式不正确');
   check(typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date) && Number.isFinite(Date.parse(date)) &&
     new Date(date).toISOString().slice(0, 10) === date, '请选择有效日期');
-  if (type === 'income') {
-    check(channels.includes(row.channel), '请选择收入来源');
-    numeric(row.amount, 99999999, 100);
-    check(row.amount > 0, '收入金额需要大于零');
+  if (['income', 'cost', 'task', 'review', 'health'].includes(type)) {
+    check(date >= '2026-12-01', '日期早于记账起始月份');
+  }
+  if (type === 'income' || type === 'cost') {
+    if (type === 'income') check(channels.includes(row.channel), '请选择收入来源');
+    check(Number.isFinite(row.amount) && row.amount >= 0 && row.amount <= 99999999 &&
+      Math.round(row.amount * 100) / 100 === row.amount, '请检查金额数值，最多两位小数');
+  }
+  if (type === 'task') {
+    text(row.summary);
+    if (row.stage != null) text(row.stage, 24);
+    for (const n of [row.minutes, row.waitMinutes]) {
+      if (n != null) check(Number.isInteger(n) && n >= 0 && n <= 1440, '分钟须为 0 到 1440 之间的整数');
+    }
+    check(row.tools == null || Array.isArray(row.tools), '工具需为列表');
+    for (const tool of row.tools ?? []) {
+      text(tool?.name, 48);
+      text(tool.use);
+      if (tool.result != null) text(tool.result);
+    }
+    const pit = row.pitfall;
+    if (pit != null) {
+      text(pit.problem);
+      if (pit.tried != null) text(pit.tried);
+      if (pit.avoid != null) text(pit.avoid);
+      check(typeof pit.resolved === 'boolean', '请确认踩坑解决状态');
+    }
+  }
+  if (type === 'review') {
+    check(row.summary != null || row.next != null, '请填写复盘或下月调整');
+    if (row.summary != null) text(row.summary);
+    if (row.next != null) text(row.next);
   }
   if (type === 'followers') {
     text(row.platform, 40);
     numeric(row.count, 1e10);
   }
   if (type === 'health') {
+    check(row.publishDaily === undefined || typeof row.publishDaily === 'boolean', '请确认趋势授权');
     check(row.hours != null || row.kcal != null || row.family != null || row.weight != null, '请至少填写一项打卡数据');
     if (row.hours != null) numeric(row.hours, 24, 100);
     if (row.kcal != null) numeric(row.kcal, 50000);
@@ -67,7 +99,7 @@ export function validate(row) {
   }
   if (type === 'posts' || type === 'tools') {
     text(row.name);
-    if (row.desc) text(row.desc, 500);
+    if (row.desc != null && row.desc !== '') text(row.desc, 500);
     if (row.url || (type === 'posts' && row.visible === true)) link(row.url);
     if (type === 'tools' && (row.repository || row.visible === true)) repositoryPath(link(row.repository));
   }
@@ -79,5 +111,35 @@ export function upsert(rows, row) {
     entry.date === row.date && (row.type === 'health' ||
       (row.type === 'followers' && entry.platform === row.platform)));
   check(!duplicate, '当天已有记录，请编辑原记录');
-  return rows.filter(entry => entry.id !== row.id).concat(row);
+  const index = rows.findIndex(entry => entry.id === row.id);
+  const next = rows.slice();
+  next[index < 0 ? next.length : index] = row;
+  validateWork(next);
+  return next;
+}
+
+// Count a task once, regardless of how many tools it uses.
+export function validateWork(rows) {
+  const minutes = new Map();
+  const months = new Set();
+  const ids = new Set();
+  for (const row of rows) {
+    if (row.type === 'task') {
+      check(!ids.has(row.id), '任务编号重复');
+      ids.add(row.id);
+      const total = (minutes.get(row.date) ?? 0) + (row.minutes ?? 0);
+      check(total <= 1440, '同日主动投入超过 1440 分钟');
+      minutes.set(row.date, total);
+    }
+    if (row.type === 'review') {
+      const month = row.date.slice(0, 7);
+      check(!months.has(month), '本月已有复盘，请编辑原记录');
+      months.add(month);
+    }
+  }
+}
+
+export function totalMinutes(tasks) {
+  const values = tasks.map(task => task.minutes).filter(Number.isInteger);
+  return values.length ? values.reduce((a, b) => a + b, 0) : null;
 }

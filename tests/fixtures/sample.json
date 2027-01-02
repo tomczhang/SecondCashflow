@@ -1,0 +1,27 @@
+[
+  { "id": "history", "date": "2026-12-30", "type": "task", "stage": "选题", "summary": "整理备选题目", "minutes": 0, "visible": true },
+  { "id": "missing", "date": "2026-12-31", "type": "task", "stage": "选题", "summary": "列出试拍提纲", "visible": true },
+  { "id": "PRIVATE_INCOME", "date": "2027-01-02", "type": "income", "channel": "平台激励", "amount": 0, "note": "PRIVATE_SETTLEMENT", "visible": true },
+  { "id": "cost", "date": "2027-01-01", "type": "cost", "amount": 29.9, "note": "PRIVATE_BILL", "visible": true },
+  { "id": "cost2", "date": "2027-01-02", "type": "cost", "amount": 18.1, "visible": true },
+  {
+    "id": "PRIVATE_EDIT", "type": "task", "date": "2027-01-02", "summary": "剪出首版口播，校对字幕",
+    "stage": "剪辑", "minutes": 90, "waitMinutes": 40, "visible": true,
+    "tools": [
+      { "name": "Whisper", "use": "把口播转成带时间码的字幕", "result": "一份 SRT 字幕", "note": "PRIVATE_TOOL" },
+      { "name": "剪映", "use": "剪掉停顿，逐句对齐字幕", "result": "60 秒粗剪" }
+    ],
+    "pitfall": {
+      "problem": "删掉停顿后，后半段字幕慢了两秒。",
+      "tried": "手动前移字幕，片尾仍有偏差。",
+      "resolved": false, "avoid": "先锁定剪辑，再统一转写。", "note": "PRIVATE_PIT"
+    },
+    "note": "PRIVATE_PHONE", "internal": "PRIVATE_PROJECT"
+  },
+  { "id": "record", "type": "task", "date": "2027-01-02", "stage": "录制", "summary": "录完第一段口播", "minutes": 30, "visible": true },
+  { "id": "month", "type": "review", "date": "2027-01-02", "summary": "录完口播，剪出 60 秒样片。", "next": "先定剪，再转写，最后校对字幕。", "visible": true, "note": "PRIVATE_NEXT" },
+  { "id": "unapproved", "type": "task", "date": "2027-01-02", "stage": "PRIVATE_STAGE", "summary": "PRIVATE_DRAFT", "minutes": 111, "visible": false },
+  { "id": "old", "type": "income", "date": "2027-01-02", "amount": 8765.43, "channel": "会员收费", "note": "PRIVATE_LEGACY" },
+  { "id": "hidden", "type": "cost", "date": "2027-01-02", "amount": 6789.12, "visible": false },
+  { "id": "internal", "type": "health", "date": "2027-01-02", "weight": 88.8 }
+]

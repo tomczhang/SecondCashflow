@@ -1159,7 +1159,7 @@ body.modal-open {
   border-radius: 14px;
   background: color-mix(in srgb, var(--c-steps) 7%, transparent);
   box-shadow: inset 3px 0 0 var(--c-steps);
-  margin: 4px -8px;
+  margin: 4px 0;
   padding: 0 8px;
 }
 :root[data-theme="dark"] .expense-item.current {
@@ -1550,15 +1550,10 @@ body.demo .mast {
 }
 
 body.capture-mode .no-capture { display: none !important; }
-body.capture-mode .spotlight,
 body.capture-mode .bento-lower { grid-template-columns: minmax(0, 1fr); }
-body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
+body.capture-mode .mast { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto; }
 
 .exit-capture-btn {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 50;
   font-size: 12.5px;
   font-weight: 600;
   padding: 9px 15px;
@@ -1676,4 +1671,105 @@ body.capture-mode .mast { grid-template-columns: minmax(0, 1fr); }
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+/* A monthly ledger with task-level drill-down. */
+.period, .day-label, #work-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.period { font-size: 15px; }
+.period b { padding-right: 10px; border-right: 1px solid var(--line-2); }
+#sample-label, .stage { background: var(--accent-soft); color: var(--accent); padding: 3px 9px; border-radius: 6px; }
+#sample-label { font-size: 13px; }
+#work-sample { font-size: 12px; color: var(--accent); margin-left: 6px; font-weight: 500; vertical-align: middle; }
+.ledger-metrics {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.3fr;
+  border-top: 1px solid #81381933;
+  padding-top: 16px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.ledger-metrics div { min-width: 0; }
+.ledger-metrics b { display: block; font-size: clamp(20px, 2vw, 28px); color: var(--text); overflow-wrap: anywhere; }
+.ledger-metrics .loss { color: var(--bad); }
+:root[data-theme="dark"] .ledger-metrics { border-color: var(--line-2); }
+.recap, .work { overflow-wrap: anywhere; background: var(--surface); }
+.recap { display: flex; flex-direction: column; }
+.recap .card-head { align-items: center; margin-bottom: 6px; }
+.recap h2, .work h2 { font-size: 21px; }
+#task-count, .fan-scope { color: var(--text-2); }
+.recap dl { display: grid; flex: 1; margin: 0; }
+.recap dl div, .task-body p { display: grid; grid-template-columns: 6em minmax(0, 1fr); align-items: baseline; gap: 12px; }
+.recap dl div { padding: 13px 0; align-content: center; }
+.recap dl div + div { border-top: 1px dashed var(--line-2); }
+.recap dt, .task-body b { color: var(--text-2); font-weight: 500; }
+.recap dd { margin: 0; font-size: 17px; font-weight: 560; }
+.pending, .resolved { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 6px; vertical-align: 1px; }
+.pending { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+.resolved { color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
+#month-pitfall small { margin-right: 8px; }
+#work-filter button {
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-size: 14px;
+  max-width: 100%;
+}
+#work-filter button[aria-pressed=true] { background: var(--text); color: var(--surface); }
+#work-filter button:hover { border-color: var(--accent); }
+.work .card-head { align-items: center; }
+.day-label { justify-content: space-between; background: var(--surface-2); color: var(--text-2); padding: 8px 14px; border-radius: 10px; font-size: 13px; }
+.task { padding-inline: 14px; }
+.task + .task { border-top: 1px solid var(--line); }
+.task summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: auto minmax(0,1fr) auto 9px; align-items: center; gap: 18px; font-size: 16px; padding: 16px 0; }
+.task summary::-webkit-details-marker { display: none; }
+.task summary::after { content: ""; width: 7px; height: 7px; border: solid var(--text-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.task[open] summary::after { transform: rotate(225deg); }
+.stage { font-size: 13px; font-weight: 600; max-width: 7em; }
+.task-title small { margin-left: 10px; }
+.task-body { border-left: 2px solid var(--c-steps); padding-left: 16px; margin: 0 0 18px 5px; }
+.task-body p + p { margin-top: 6px; }
+.income-card .mini-stats { color: var(--text-2); }
+body.demo .recap, body.demo .work, body.demo .ledger-metrics, body.demo .income-card { display: none; }
+body.capture-mode .app { max-width: 1120px; }
+body.capture-mode #work-filter { display: none; }
+@media (min-width: 1025px) {
+  .total:not(.total-md, .total-lg, .total-xl) b { font-size: 68px; }
+  .total-unit { font-size: 19px; }
+  body.capture-mode .recap dd { font-size: 19px; }
+  body.capture-mode .task summary { font-size: 18px; }
+}
+@media (max-width: 1024px) {
+  .hero:not(.hero-wide) { grid-template-columns: minmax(0, 1fr) 32%; }
+  .hero:not(.hero-wide) .ring { max-width: 166px; }
+}
+@media (max-width: 640px) {
+  .period { font-size: 13px; }
+  #sample-label { font-size: 12px; }
+  .hero:not(.hero-wide) { gap: 12px 4px; padding: 18px; }
+  .hero h2 { font-size: 14px; }
+  .hero-ico { width: 22px; height: 22px; }
+  .total { margin: 7px 0 5px; }
+  .total b { font-size: 44px; }
+  .goal { font-size: 12px; }
+  .ring-in b { font-size: 19px; }
+  .ring-in span { font-size: 10px; }
+  .ledger-metrics { padding-top: 10px; font-size: 12px; }
+  .ledger-metrics b { font-size: 19px; }
+  .recap h2, .work h2 { font-size: 18px; }
+  .recap dl div, .task-body p { grid-template-columns: 5.2em minmax(0,1fr); gap: 8px; }
+  .recap dl div { padding: 10px 0; }
+  .recap dl div:last-child { padding-bottom: 0; }
+  .recap dt, #task-count { font-size: 13px; }
+  .recap dd { font-size: 15px; }
+  #work-filter { gap: 5px; }
+  #work-filter button { padding: 6px 7px; font-size: 12px; }
+  .task { padding-inline: 0; }
+  .task summary { gap: 9px; font-size: 14px; }
+  .task-title small { display: table; margin: 3px 0 0; }
+  .stage { max-width: 5em; padding: 3px 6px; }
+  .task-body { padding-left: 10px; }
+  .task-body span, .recap dd { text-wrap: pretty; }
+  .day-label { padding-inline: 9px; }
+  .nav-dock { justify-content: space-between; }
+  .nav-dock a { padding-inline: 8px; }
 }
