@@ -104,12 +104,18 @@ function taskFields(row) {
   field('resolved', '状态', { parent: pit, choices: ['未解决', '已解决'], initial: row?.pitfall?.resolved ? '已解决' : '未解决' });
 }
 
+const confirmLabel = $('confirm-draft').textContent;
+function renderSubmitLabels() {
+  $('save').textContent = busy ? '正在保存中…' : editing ? '保存修改' : '保存记录';
+  $('confirm-draft').textContent = busy ? '正在保存中…' : confirmLabel;
+}
+
 function form(row) {
   editing = row;
   const title = categories[type];
   $('editor-title').textContent = (row ? '编辑' : '新增') + title;
   $('cancel').hidden = !row;
-  $('save').textContent = row ? '保存修改' : '保存记录';
+  renderSubmitLabels();
   $('fields').replaceChildren();
   const date = field('date', '日期', { type: 'date', value: shanghaiDay(), required: true,
     min: ['income', 'cost', 'task', 'review', 'health'].includes(type) ? '2026-12-01' : '1900-01-01', max: shanghaiDay() });
@@ -270,9 +276,7 @@ async function save(rows, action, source = 'editor') {
   const controls = new Set([$('save'), $('prepare'), $('confirm-draft'),
     ...(draft ? [$('draft')] : $('editor').elements)]);
   const active = [...controls].filter(el => !el.disabled);
-  const otherSubmit = draft ? $('save') : $('confirm-draft');
-  const originalLabel = otherSubmit.textContent;
-  otherSubmit.textContent = '正在保存中…';
+  renderSubmitLabels();
   for (const el of active) el.disabled = true;
   const report = draft ? text => { $('preview').textContent = text; } : message;
   report('正在保存中，请稍候…');
@@ -290,9 +294,9 @@ async function save(rows, action, source = 'editor') {
   } catch (error) {
     report(error.message, true);
   } finally {
-    otherSubmit.textContent = originalLabel;
-    for (const el of active) el.disabled = false;
     busy = false;
+    renderSubmitLabels();
+    for (const el of active) el.disabled = false;
   }
 }
 

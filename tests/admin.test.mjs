@@ -258,3 +258,24 @@ test('延迟保存时双侧禁用并提示，成功或失败后恢复，保留�
   assert.match(ui.$('preview').textContent, /未能确认保存结果/);
   assert.equal(ui.rows().length, 1);
 });
+
+test('草稿保存期间取消编辑，完成后按钮与当前新增表单一致', async t => {
+  const gate = Promise.withResolvers();
+  const ui = await editor(t, [data.find(row => row.id === 'PRIVATE_EDIT')], () => gate.promise);
+  ui.edit();
+  assert.equal(ui.$('save').textContent, '保存修改');
+  ui.prepare('2026-12-20 平台激励到账0元');
+  ui.$('confirm-draft').onclick();
+  assert.equal(ui.$('save').disabled, true);
+  ui.$('cancel').onclick();
+  assert.match(ui.$('save').textContent, /正在保存中/);
+  ui.set('summary', '新任务');
+  assert.equal(ui.$('save').disabled, true);
+  gate.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.rows().length, 2);
+  assert.equal(ui.$('editor-title').textContent, '新增每日任务');
+  assert.equal(ui.field('summary').value, '新任务');
+  assert.equal(ui.$('save').textContent, '保存记录');
+  assert.equal(ui.$('save').disabled, false);
+});

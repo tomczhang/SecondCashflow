@@ -112,3 +112,36 @@ test('摘要残留中英文时长时拒绝解析，三个复测句式即使确�
   }
   assert.equal(prepareDraft([], prefix + '剪第3期4K样片，主动投入20分钟').minutes, 20);
 });
+
+test('剪辑摘要中的画幅、分镜和刷新率不计作时长', () => {
+  for (const summary of [
+    '导出9:16竖屏视频', '校对第3分镜', '调整60Hz画面',
+    '导出16：9横屏视频', '校对第2分数', '检查第3分组', '校对第2分段', '调整4分屏', '选择第2分辨率'
+  ]) {
+    const draft = prepareDraft([], '2026-12-20 剪辑 ' + summary + '，主动投入20分钟');
+    assert.deepEqual([draft.summary, draft.minutes, draft.waitMinutes], [summary, 20, null]);
+  }
+});
+
+test('口语时长、角分符号和画幅旁的残余时长仍拒绝入账', async t => {
+  const { run, ledger } = await cli(t);
+  for (const text of [
+    '录音主动半个钟头 + 剪片，主动投入20分钟',
+    '剪片已等了半个钟头，主动投入20分钟，等待5分钟',
+    '录音主动30′ + 剪片，主动投入20分钟',
+    "录音主动30' + 剪片，主动投入20分钟",
+    '剪片一个钟头，主动投入20分钟',
+    '录音半小时，主动投入20分钟',
+    '录音半h，主动投入20分钟',
+    '导出9:16竖屏视频等了一刻钟，主动投入20分钟',
+    '录音9:16再剪片，主动投入20分钟',
+    '调整60Hz画面用了2hrs，主动投入20分钟'
+  ]) {
+    const input = '2026-12-20 剪辑 ' + text;
+    assert.throws(() => prepareDraft([], input), /拆分任务.*JSON/);
+    const result = run(input, '--confirm');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /拆分任务.*JSON/);
+  }
+  await assert.rejects(readFile(ledger), { code: 'ENOENT' });
+});
