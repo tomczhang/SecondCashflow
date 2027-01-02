@@ -1,4 +1,4 @@
-import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { repositoryPath } from '../admin/model.js';
 import { progress } from './progress.mjs';
@@ -97,23 +97,18 @@ function validatePreviousSnapshot(data) {
       if (!asset || typeof asset !== 'object' || Array.isArray(asset)) {
         throw new Error('历史快照结构无效');
       }
-      let repoPath = null;
-      if (asset.repository !== undefined) {
-        if (typeof asset.repository !== 'string') {
-          throw new Error('历史快照结构无效：repository 非法');
-        }
-        try {
-          repoPath = repositoryPath(asset.repository);
-        } catch {
-          throw new Error('历史快照结构无效：repository 非法');
-        }
+      if (typeof asset.repository !== 'string') {
+        throw new Error('历史快照结构无效：repository 非法');
+      }
+      let repoPath;
+      try {
+        repoPath = repositoryPath(asset.repository);
+      } catch {
+        throw new Error('历史快照结构无效：repository 非法');
       }
       if (asset.stars !== undefined && asset.stars !== null) {
         if (!Number.isSafeInteger(asset.stars) || asset.stars < 0) {
           throw new Error('历史快照结构无效：openSourceAssets.stars 非法');
-        }
-        if (!repoPath) {
-          throw new Error('历史快照结构无效：缺少 repository');
         }
         if (repoStars.has(repoPath) && repoStars.get(repoPath) !== asset.stars) {
           throw new Error('历史快照结构无效：同一仓库 stars 不一致');
@@ -147,13 +142,13 @@ export async function loadPrevious(previousPath) {
   return validatePreviousSnapshot(parsed);
 }
 
-async function resolveRealPath(targetPath) {
+async function resolveRealPath(targetPath, realpathFn = realpath) {
   const abs = resolve(targetPath);
   const missing = [];
   let current = abs;
   while (true) {
     try {
-      const real = await realpath(current);
+      const real = await realpathFn(current);
       return missing.length ? join(real, ...missing.reverse()) : real;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -169,6 +164,55 @@ function isSameOrInside(child, parent) {
   if (child === parent) return true;
   const prefix = parent.endsWith(sep) ? parent : parent + sep;
   return child.startsWith(prefix);
+}
+
+export async function assertSafeLedgerPaths(ledgerPath, outDir, githubOutput = null, {
+  statFn = stat,
+  realpathFn = realpath
+} = {}) {
+  const [ledgerReal, outReal] = await Promise.all([
+    realpathFn(ledgerPath),
+    resolveRealPath(outDir, realpathFn)
+  ]);
+  if (isSameOrInside(ledgerReal, outReal)) {
+    throw new Error('输出目录不能等于或包含账本文件');
+  }
+
+  const outStat = await statFn(outDir, { bigint: true }).catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+
+  const ledgerStat = await statFn(ledgerReal, { bigint: true });
+  if (outStat) {
+    if (ledgerStat.dev === outStat.dev && ledgerStat.ino === outStat.ino) {
+      throw new Error('输出目录不能等于或包含账本文件');
+    }
+    let current = dirname(ledgerReal);
+    while (true) {
+      const currentStat = await statFn(current, { bigint: true });
+      if (currentStat.dev === outStat.dev && currentStat.ino === outStat.ino) {
+        throw new Error('输出目录不能等于或包含账本文件');
+      }
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+
+  if (githubOutput) {
+    const outputReal = await resolveRealPath(githubOutput, realpathFn);
+    if (outputReal === ledgerReal) {
+      throw new Error('GITHUB_OUTPUT 不能指向账本文件');
+    }
+    const outputStat = await statFn(githubOutput, { bigint: true }).catch(error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (outputStat && outputStat.dev === ledgerStat.dev && outputStat.ino === ledgerStat.ino) {
+      throw new Error('GITHUB_OUTPUT 不能指向账本文件');
+    }
+  }
 }
 
 async function verifySite(dir) {
@@ -239,10 +283,7 @@ export async function runSync({
   const { ledgerPath, previousPath, outDir, skipUnchanged, githubOutput } = parseSyncArgs(argv, env);
   const file = await lstat(ledgerPath);
   if (!file.isFile() || file.size > 1000000) throw new Error('账本文件无效');
-  const [ledgerReal, outReal] = await Promise.all([realpath(ledgerPath), resolveRealPath(outDir)]);
-  if (isSameOrInside(ledgerReal, outReal)) {
-    throw new Error('输出目录不能等于或包含账本文件');
-  }
+  await assertSafeLedgerPaths(ledgerPath, outDir, githubOutput);
   let rows;
   try {
     rows = JSON.parse(await readFile(ledgerPath, 'utf8'));

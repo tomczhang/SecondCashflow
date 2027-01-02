@@ -106,18 +106,16 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
       if (!asset || typeof asset !== 'object' || Array.isArray(asset)) {
         throw new Error('历史 Star 快照格式错误');
       }
-      let repoPath = null;
-      if (asset.repository !== undefined) {
-        if (typeof asset.repository !== 'string') throw new Error('历史 Star 快照格式错误');
-        try {
-          repoPath = repositoryPath(asset.repository);
-        } catch {
-          throw new Error('历史 Star 快照格式错误');
-        }
-        previousRepos.add(repoPath);
+      if (typeof asset.repository !== 'string') throw new Error('历史 Star 快照格式错误');
+      let repoPath;
+      try {
+        repoPath = repositoryPath(asset.repository);
+      } catch {
+        throw new Error('历史 Star 快照格式错误');
       }
+      previousRepos.add(repoPath);
       if (asset.stars !== undefined && asset.stars !== null) {
-        if (!Number.isSafeInteger(asset.stars) || asset.stars < 0 || !repoPath) {
+        if (!Number.isSafeInteger(asset.stars) || asset.stars < 0) {
           throw new Error('历史 Star 快照格式错误');
         }
         if (previousRepoStars.has(repoPath) && previousRepoStars.get(repoPath) !== asset.stars) {

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { progress, starCount } from '../scripts/progress.mjs';
-import { formatSyncStatus, loadPrevious, maxPreviousBytes, parseSyncArgs, runSync } from '../scripts/sync.mjs';
+import { assertSafeLedgerPaths, formatSyncStatus, loadPrevious, maxPreviousBytes, parseSyncArgs, runSync } from '../scripts/sync.mjs';
 import template from '../data/progress.json' with { type: 'json' };
 
 async function temporary(t) {
@@ -152,6 +152,8 @@ test('loadPrevious：未传或 ENOENT 回退内置模板，有效文件正常读
     '{"months":[{"month":"2026-13","impact":{"totalStars":1}}]}',
     '{"months":[{"month":"2026-12","impact":{"totalStars":1}},{"month":"2026-12","impact":{"totalStars":2}}]}',
     '{"months":[],"openSourceAssets":"bad"}',
+    '{"months":[],"openSourceAssets":[{}]}',
+    '{"months":[],"openSourceAssets":[{"name":"无仓库"}]}',
     '{"months":[],"openSourceAssets":[{"repository":"https://github.com/owner/repo-a","stars":-2}]}',
     '{"months":[],"openSourceAssets":[{"stars":5}]}',
     '{"months":[],"openSourceAssets":[{"repository":"https://example.com/not-github"}]}',
@@ -175,7 +177,16 @@ test('loadPrevious：未传或 ENOENT 回退内置模板，有效文件正常读
   await writeFile(dupSamePath, JSON.stringify(dupSame));
   assert.deepEqual(await loadPrevious(dupSamePath), dupSame);
 
-  // P2-1：超大历史快照文件拒绝读取
+  // P2-1：恰好 5 MiB 的合法快照可通过，超出 1 字节拒绝读取
+  const exactPath = join(root, 'exact-5mib.json');
+  const exactBase = '{"months":[{"month":"2026-12","impact":{"totalStars":7}}]}';
+  const exactContent = exactBase + ' '.repeat(maxPreviousBytes - Buffer.byteLength(exactBase, 'utf8'));
+  assert.equal(Buffer.byteLength(exactContent, 'utf8'), maxPreviousBytes);
+  await writeFile(exactPath, exactContent);
+  assert.deepEqual(await loadPrevious(exactPath), {
+    months: [{ month: '2026-12', impact: { totalStars: 7 } }]
+  });
+
   const hugePath = join(root, 'huge.json');
   await writeFile(hugePath, ' '.repeat(maxPreviousBytes + 1));
   await assert.rejects(loadPrevious(hugePath), /历史快照文件无效/);
@@ -534,11 +545,13 @@ test('P1-3 与 P2-3 回归：省略 --previous 自动读取 <out>/data/progress.
   );
 });
 
-test('P2-2 回归：progress() 直接调用也拦截非法月份、重复月份、非法仓库与冲突 stars', async () => {
+test('P2-2 回归：progress() 直接调用也拦截非法月份、重复月份、缺失或非法仓库与冲突 stars', async () => {
   const today = '2027-01-03';
   const badSnapshots = [
     { months: [{ month: '2026-13', impact: { totalStars: 1 } }] },
     { months: [{ month: '2026-12', impact: { totalStars: 1 } }, { month: '2026-12', impact: { totalStars: 1 } }] },
+    { months: [], openSourceAssets: [{}] },
+    { months: [], openSourceAssets: [{ name: '无仓库' }] },
     { months: [], openSourceAssets: [{ repository: 'https://evil.com/a/b', stars: 1 }] },
     { months: [], openSourceAssets: [{ stars: 1 }] },
     {
@@ -551,5 +564,87 @@ test('P2-2 回归：progress() 直接调用也拦截非法月份、重复月份�
   ];
   for (const previous of badSnapshots) {
     await assert.rejects(progress([], { today, previous }), /历史 Star 快照格式错误/);
+  }
+});
+
+test('第2轮 P1-1 回归：挂载别名（相同 dev+ino）、输出等于私账及不存在路径段保护', async t => {
+  const root = await temporary(t);
+  const dataDir = join(root, 'cashflow');
+  await mkdir(dataDir, { recursive: true });
+  const ledgerPath = join(dataDir, 'records.json');
+  const ledgerContent = JSON.stringify([{ id: 'keep', type: 'income', date: '2027-01-02', amount: 1, channel: 'AI服务', visible: true }]);
+  await writeFile(ledgerPath, ledgerContent);
+
+  // 1) 模拟 Linux bind mount：/mnt/data/cashflow/records.json 与 /srv/data/cashflow 路径不同但共享 dev+ino
+  const fakeStats = new Map([
+    ['/mnt/data/cashflow/records.json', { dev: 42n, ino: 1003n }],
+    ['/mnt/data/cashflow', { dev: 42n, ino: 1002n }],
+    ['/mnt/data', { dev: 42n, ino: 1001n }],
+    ['/mnt', { dev: 42n, ino: 1000n }],
+    ['/', { dev: 42n, ino: 1n }],
+    ['/srv/data/cashflow', { dev: 42n, ino: 1002n }]
+  ]);
+  const fakeStat = async p => {
+    const hit = fakeStats.get(p);
+    if (!hit) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return hit;
+  };
+  const fakeRealpath = async p => {
+    if (!fakeStats.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return p;
+  };
+
+  await assert.rejects(
+    assertSafeLedgerPaths('/mnt/data/cashflow/records.json', '/srv/data/cashflow', null, {
+      statFn: fakeStat,
+      realpathFn: fakeRealpath
+    }),
+    /输出目录不能等于或包含账本文件/
+  );
+
+  // 2) 输出路径等于私账文件（含硬链接别名）
+  const hardlinkOut = join(root, 'ledger-hardlink');
+  await link(ledgerPath, hardlinkOut);
+  await assert.rejects(
+    runSync({ argv: ['--ledger', ledgerPath, '--out', ledgerPath], env: {}, progressOptions: { today: '2027-01-03' } }),
+    /输出目录不能等于或包含账本文件/
+  );
+  await assert.rejects(
+    runSync({ argv: ['--ledger', ledgerPath, '--out', hardlinkOut], env: {}, progressOptions: { today: '2027-01-03' } }),
+    /输出目录不能等于或包含账本文件/
+  );
+  assert.equal(await readFile(ledgerPath, 'utf8'), ledgerContent);
+
+  // 3) 含不存在路径段的独立输出目录正常放行
+  await assert.doesNotReject(
+    assertSafeLedgerPaths('/mnt/data/cashflow/records.json', '/srv/new/nested/site', null, {
+      statFn: fakeStat,
+      realpathFn: fakeRealpath
+    })
+  );
+});
+
+test('第2轮 P2-3 回归：GITHUB_OUTPUT 指向私账文件（含符号链接和硬链接）时拒绝写入并保全私账', async t => {
+  const root = await temporary(t);
+  const ledgerPath = join(root, 'records.json');
+  const outDir = join(root, 'site');
+  const ledgerContent = JSON.stringify([{ id: 'keep', type: 'income', date: '2027-01-02', amount: 1, channel: 'AI服务', visible: true }]);
+  await writeFile(ledgerPath, ledgerContent);
+
+  const symOutput = join(root, 'gh-out-symlink');
+  await symlink(ledgerPath, symOutput);
+  const hardOutput = join(root, 'gh-out-hardlink');
+  await link(ledgerPath, hardOutput);
+
+  for (const badOutput of [ledgerPath, symOutput, hardOutput]) {
+    await assert.rejects(
+      runSync({
+        argv: ['--ledger', ledgerPath, '--out', outDir],
+        env: { GITHUB_OUTPUT: badOutput },
+        progressOptions: { today: '2027-01-03' }
+      }),
+      /GITHUB_OUTPUT 不能指向账本文件/
+    );
+    assert.equal(await readFile(ledgerPath, 'utf8'), ledgerContent);
   }
 });
