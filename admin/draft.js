@@ -21,7 +21,9 @@ function hasDuration(text) {
     /(?<![\d:])(?:9\s*:\s*16|16\s*:\s*9|4\s*:\s*3|3\s*:\s*4|1\s*:\s*1|21\s*:\s*9)(?=\s*(?:竖屏|横屏|画幅|宽高比|比例|视频))/gu, ' '
   );
   return /主动投入|等待|耗时|用时|分钟|小时|刻钟|钟头/u.test(value) ||
-    /[\p{Nd}零一二两三四五六七八九十百千半]\s*(?:分(?!镜|数|组|段|屏|辨率)|时|秒|[′'’])/u.test(value) ||
+    // In “等了10分镜头…”, 分 ends the wait even when the next noun looks like an editing term.
+    /等候?了?\s*[\p{Nd}零一二两三四五六七八九十百千半]+\s*分/u.test(value) ||
+    /[\p{Nd}零一二两三四五六七八九十百千半]\s*(?:分(?!镜|数|组|段|屏(?!幕)|辨率)|时|秒|[′'’])/u.test(value) ||
     /[\p{Nd}零一二两三四五六七八九十百千半]\s*(?:h|hrs?|hours?|mins?|minutes?|secs?|seconds?|[ms])(?![a-z])/iu.test(value) ||
     /\p{Nd}\s*:\s*\p{Nd}/u.test(value);
 }

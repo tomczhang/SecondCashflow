@@ -145,3 +145,21 @@ test('口语时长、角分符号和画幅旁的残余时长仍拒绝入账', as
   }
   await assert.rejects(readFile(ledger), { code: 'ENOENT' });
 });
+
+test('区分剪辑分屏与后接屏幕等名词的等待时长', async t => {
+  const input = '2026-12-20 剪辑 导出等了10分屏幕才有反应，主动投入20分钟，等待5分钟';
+  for (const noun of ['屏幕', '镜头', '数据', '组件', '段落']) {
+    assert.throws(() => prepareDraft([], input.replace('屏幕', noun)), /拆分任务.*JSON/);
+  }
+  assert.throws(() => prepareDraft([], '2026-12-20 剪辑 导出10分屏幕才亮，主动投入20分钟'), /拆分任务.*JSON/);
+  const { run, ledger } = await cli(t);
+  const result = run(input, '--confirm');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /拆分任务.*JSON/);
+  await assert.rejects(readFile(ledger), { code: 'ENOENT' });
+
+  for (const summary of ['2分屏', '调整2分屏布局', '校对第3分镜头']) {
+    const draft = prepareDraft([], '2026-12-20 剪辑 ' + summary + '，主动投入20分钟，等待5分钟');
+    assert.deepEqual([draft.summary, draft.minutes, draft.waitMinutes], [summary, 20, 5]);
+  }
+});
