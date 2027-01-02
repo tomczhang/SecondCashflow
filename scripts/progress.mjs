@@ -2,16 +2,67 @@ import { channels, repositoryPath, validate, validateWork, totalMinutes, weekend
 import template from '../data/progress.json' with { type: 'json' };
 
 export async function starCount(path) {
+  const headers = { 'User-Agent': 'SecondCashflow' };
+  const token = typeof process.env.GITHUB_TOKEN === 'string' ? process.env.GITHUB_TOKEN.trim() : '';
+  if (token) headers.Authorization = 'Bearer ' + token;
   const response = await fetch('https://api.github.com/repos/' + path, {
-    headers: { 'User-Agent': 'SecondCashflow' }, signal: AbortSignal.timeout(15000)
+    headers, signal: AbortSignal.timeout(15000)
   });
   if (!response.ok) throw new Error('无法读取 GitHub 仓库，请检查公开仓库地址');
   const repo = await response.json();
-  if (repo.private !== false || !Number.isSafeInteger(repo.stargazers_count)) throw new Error('Star 数无效');
+  if (repo.private !== false || !Number.isSafeInteger(repo.stargazers_count) || repo.stargazers_count < 0) {
+    throw new Error('Star 数无效');
+  }
   return repo.stargazers_count;
 }
 
 const sum = values => [...values].reduce((total, n) => total + n, 0);
+
+async function resolveCurrentStars(repos, stars, { current, history, previousRepoStars, previousRepos }) {
+  const repoList = [...repos];
+  if (repoList.length === 0) return { totalStars: 0, repoStarMap: new Map() };
+
+  const results = await Promise.allSettled(repoList.map(repo => Promise.resolve().then(() => stars(repo))));
+  const repoStarMap = new Map();
+  let firstError = null;
+  let hasUnresolvedFailure = false;
+
+  for (let i = 0; i < repoList.length; i++) {
+    const repo = repoList[i];
+    const result = results[i];
+    if (result.status === 'fulfilled') {
+      repoStarMap.set(repo, result.value);
+    } else if (previousRepoStars.has(repo)) {
+      repoStarMap.set(repo, previousRepoStars.get(repo));
+    } else {
+      hasUnresolvedFailure = true;
+      if (!firstError) firstError = result.reason;
+    }
+  }
+
+  if (!hasUnresolvedFailure) {
+    return { totalStars: sum(repoStarMap.values()), repoStarMap };
+  }
+
+  const sameRepoSet = previousRepos !== null &&
+    previousRepos.size === repos.size &&
+    repoList.every(repo => previousRepos.has(repo));
+  if (sameRepoSet) {
+    let fallbackTotal = history.get(current) ?? null;
+    if (fallbackTotal === null) {
+      const candidateMonths = [...history.entries()]
+        .filter(([month, value]) => month <= current && value !== null)
+        .sort(([a], [b]) => b.localeCompare(a));
+      if (candidateMonths.length > 0) fallbackTotal = candidateMonths[0][1];
+    }
+    if (fallbackTotal !== null) {
+      if (repoList.length === 1) repoStarMap.set(repoList[0], fallbackTotal);
+      return { totalStars: fallbackTotal, repoStarMap };
+    }
+  }
+
+  throw firstError;
+}
 
 // Only the fields explicitly copied here may enter the public dashboard.
 export async function progress(rows, { today = shanghaiDay(), previous = template, stars = starCount,
@@ -30,11 +81,40 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
   const repos = new Set();
   const followers = new Map();
   let prevWeightTenths = null;
-  const history = new Map(previous.months.map(m => {
+  if (!previous || typeof previous !== 'object' || Array.isArray(previous) || !Array.isArray(previous.months)) {
+    throw new Error('历史 Star 快照格式错误');
+  }
+  const history = new Map();
+  for (const m of previous.months) {
+    if (!m || typeof m !== 'object' || Array.isArray(m) || typeof m.month !== 'string' ||
+      !m.impact || typeof m.impact !== 'object' || Array.isArray(m.impact)) {
+      throw new Error('历史 Star 快照格式错误');
+    }
     const value = m.impact.totalStars;
     if (value !== null && (!Number.isSafeInteger(value) || value < 0)) throw new Error('历史 Star 快照格式错误');
-    return [m.month, value];
-  }));
+    history.set(m.month, value);
+  }
+  const previousRepoStars = new Map();
+  let previousRepos = null;
+  if (Array.isArray(previous.openSourceAssets)) {
+    previousRepos = new Set();
+    for (const asset of previous.openSourceAssets) {
+      if (!asset || typeof asset !== 'object' || Array.isArray(asset)) continue;
+      let repoPath = null;
+      if (typeof asset.repository === 'string') {
+        try {
+          repoPath = repositoryPath(asset.repository);
+        } catch {
+          repoPath = null;
+        }
+      }
+      if (repoPath) previousRepos.add(repoPath);
+      if (asset.stars !== undefined && asset.stars !== null) {
+        if (!Number.isSafeInteger(asset.stars) || asset.stars < 0) throw new Error('历史 Star 快照格式错误');
+        if (repoPath) previousRepoStars.set(repoPath, asset.stars);
+      }
+    }
+  }
   const byMonth = new Map();
   for (const row of rows) {
     if (row.date > today || row.visible !== true) continue;
@@ -114,9 +194,19 @@ export async function progress(rows, { today = shanghaiDay(), previous = templat
       }
     }
     const healthDaily = [...dailyHealth.values()].sort((a, b) => a.date.localeCompare(b.date));
-    const totalStars = month === current
-      ? sum(await Promise.all([...repos].map(stars)))
-      : history.get(month) ?? null;
+    let totalStars;
+    if (month === current) {
+      const resolved = await resolveCurrentStars(repos, stars, {
+        current, history, previousRepoStars, previousRepos
+      });
+      totalStars = resolved.totalStars;
+      for (const asset of openSourceAssets) {
+        const repoPath = repositoryPath(asset.repository);
+        if (resolved.repoStarMap.has(repoPath)) asset.stars = resolved.repoStarMap.get(repoPath);
+      }
+    } else {
+      totalStars = history.get(month) ?? null;
+    }
     const sla = template.months[0].sla.map(item => {
       const values = days[item.key];
       return { ...item, actual: values.size ? [...values.values()].filter(Boolean).length : null };
