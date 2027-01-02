@@ -122,9 +122,12 @@
 
   // Video capture mode toggle
   let closeHealthModal = () => {};
+  let closeWorkModal = () => {};
+  let syncDailyCarouselAuto = () => {};
   const setCaptureMode = (on) => {
     if (on) {
       closeHealthModal();
+      closeWorkModal();
       $('work-filter')?.children[0]?.click();
     }
     if (window.history && location.href) {
@@ -135,6 +138,7 @@
     }
     document.body.classList.toggle('capture-mode', on);
     $('btn-exit-capture')?.classList.toggle('hidden', !on);
+    syncDailyCarouselAuto();
   };
   $('btn-capture')?.addEventListener('click', () => {
     setCaptureMode(true);
@@ -262,7 +266,7 @@
       for (const day of days.slice().reverse()) {
         const results = day.tasks.filter(match);
         if (!results.length) continue;
-        list.append(el('div', { className: 'day-label' }, [
+        list.append(el('div', { className: 'day-label', 'data-date': day.date }, [
           el('time', { datetime: day.date, textContent: day.date }),
           el('b', { textContent: '全日合计 ' + taskTime(day.tasks) })
         ]));
@@ -284,6 +288,7 @@
     filter('已解决 ' + (pits.length - pending.length), t => t.pitfall?.resolved === true);
     for (const name of tools) filter(name, t => t.tools.some(tool => tool.name === name));
     show(filters.children[0], () => true);
+    renderDailyTime(days, tasks.length);
   }
 
   // Normalize public progress JSON so malformed or partial fields never crash rendering
@@ -307,23 +312,13 @@
     };
 
     const rawGoals = root.goals && typeof root.goals === 'object' ? root.goals : {};
-    const expenseItems = (Array.isArray(rawGoals.expenseItems) ? rawGoals.expenseItems : [])
-      .filter((item) => item && typeof item === 'object')
-      .map((item, idx) => ({
-        id: typeof item.id === 'string' && item.id ? item.id : `item-${idx}`,
-        name: typeof item.name === 'string' && item.name ? item.name : '未命名账单',
-        amount: Math.max(0, parseNumericField(item.amount) ?? 0),
-        desc: typeof item.desc === 'string' ? item.desc : ''
-      }));
-
     const parsedBaseTarget = parseNumericField(rawGoals.monthlyBaseTarget);
     const goals = {
       currency: typeof rawGoals.currency === 'string' && rawGoals.currency ? rawGoals.currency : '¥',
       monthlyBaseTarget: parsedBaseTarget !== null && parsedBaseTarget > 0
         ? parsedBaseTarget
         : 10000,
-      cashflowFormula: typeof rawGoals.cashflowFormula === 'string' ? rawGoals.cashflowFormula : '',
-      expenseItems
+      cashflowFormula: typeof rawGoals.cashflowFormula === 'string' ? rawGoals.cashflowFormula : ''
     };
 
     const openSourceAssets = (Array.isArray(root.openSourceAssets) ? root.openSourceAssets : [])
@@ -473,9 +468,7 @@
 
   const { meta, goals, openSourceAssets, months } = normalizeData(rawData);
   const currency = goals.currency;
-  const expenseItems = goals.expenseItems;
-  const expenseSumCents = expenseItems.reduce((sum, item) => sum + toCents(item.amount), 0);
-  const monthlyBaseCents = expenseSumCents > 0 ? expenseSumCents : toCents(goals.monthlyBaseTarget);
+  const monthlyBaseCents = toCents(goals.monthlyBaseTarget);
   const monthlyBase = fromCents(monthlyBaseCents);
 
   const fmtMoneyCents = (cents) => {
@@ -995,9 +988,12 @@
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const ringProgress = $('ring-progress');
   let ringAnim;
-  reduceMotion.addEventListener?.('change', () => ringAnim?.cancel());
+  reduceMotion.addEventListener?.('change', () => {
+    ringAnim?.cancel();
+    syncDailyCarouselAuto();
+  });
 
-  function renderHero(m, amount, pct, paidCount) {
+  function renderHero(m, amount, pct) {
     const amountCents = Math.max(0, toCents(amount));
     const capped = Math.min(100, Math.max(0, pct));
     const amountText = amount === null ? '未记录' : fmtMoneyCents(amountCents);
@@ -1039,7 +1035,6 @@
       ? m.channels.filter((c) => toCents(c.amount) > 0).length
       : 0;
     $('active-channels').textContent = demo ? '模拟' : amount === null ? '—' : String(activeChannels);
-    $('lit-bills').textContent = amount === null ? '—' : `${paidCount}/${expenseItems.length}`;
 
     $('ring-svg').setAttribute(
       'aria-label',
@@ -1058,147 +1053,196 @@
     }
   }
 
-  // 8-Step Rigid Expenses Ladder
-  const expenseIcons = {
-    utilities: 'lightning-fill',
-    groceries: 'carrot',
-    daily: 'basket',
-    commute: 'car',
-    child: 'backpack',
-    medical: 'first-aid-kit',
-    social_security: 'shield-check',
-    insurance: 'umbrella'
+  // Recent Daily Time Carousel (Module 1 Right) & All Work Modal
+  const DAILY_TIME_MAX_DAYS = 7;
+  const DAILY_TIME_PAGE_SIZE = 3;
+  const DAILY_TIME_AUTO_MS = 5000;
+
+  const dailyTimeCard = $('daily-time-card');
+  const dailyTimeList = $('daily-time-list');
+  const dailyTimeMeta = $('daily-time-meta');
+  const dailyTimeControls = $('daily-time-controls');
+  const dailyTimePrev = $('daily-time-prev');
+  const dailyTimeNext = $('daily-time-next');
+  const dailyTimeDots = $('daily-time-dots');
+  const btnAllWork = $('btn-all-work');
+  const workModal = $('work-modal');
+  const workModalDialog = workModal?.querySelector?.('.modal-dialog') || null;
+  const workModalClose = $('work-modal-close');
+
+  let dailyCarouselDays = [];
+  let dailyCarouselPage = 0;
+  let dailyCarouselTimer = null;
+  let dailyCarouselHovered = false;
+  let dailyCarouselFocused = false;
+  let workModalTrigger = null;
+
+  function stopDailyCarouselTimer() {
+    if (dailyCarouselTimer !== null) {
+      clearInterval(dailyCarouselTimer);
+      dailyCarouselTimer = null;
+    }
+  }
+
+  function shouldAutoRotateDailyCarousel() {
+    return dailyCarouselDays.length > DAILY_TIME_PAGE_SIZE
+      && !dailyCarouselHovered
+      && !dailyCarouselFocused
+      && !document.body.classList.contains('capture-mode')
+      && !reduceMotion.matches
+      && (!workModal || workModal.hidden)
+      && (!healthModal || healthModal.hidden)
+      && typeof setInterval === 'function';
+  }
+
+  syncDailyCarouselAuto = () => {
+    stopDailyCarouselTimer();
+    if (!shouldAutoRotateDailyCarousel()) return;
+    const totalPages = Math.ceil(dailyCarouselDays.length / DAILY_TIME_PAGE_SIZE);
+    dailyCarouselTimer = setInterval(() => {
+      if (!shouldAutoRotateDailyCarousel()) {
+        stopDailyCarouselTimer();
+        return;
+      }
+      dailyCarouselPage = (dailyCarouselPage + 1) % totalPages;
+      renderDailyTimePage();
+    }, DAILY_TIME_AUTO_MS);
   };
 
-  function renderExpenses(amount) {
-    const amountCents = Math.max(0, toCents(amount));
-    let cumulativeCents = 0;
-    let paidCount = 0;
-    let foundCurrent = false;
-    const list = $('expense-list');
-    const progressBar = $('expense-stack');
-    const summaryText = $('expense-summary-text');
-    list.replaceChildren();
-    progressBar?.replaceChildren();
+  function renderDailyTimePage() {
+    if (!dailyTimeList) return;
+    dailyTimeList.replaceChildren();
 
-    const boundaries = [];
+    const totalDays = dailyCarouselDays.length;
+    const needsCarousel = totalDays > DAILY_TIME_PAGE_SIZE;
+    const totalPages = Math.max(1, Math.ceil(totalDays / DAILY_TIME_PAGE_SIZE));
+    if (dailyCarouselPage >= totalPages) dailyCarouselPage = 0;
 
-    expenseItems.forEach((item, idx) => {
-      const costCents = Math.max(0, toCents(item.amount));
-      const coveredCents = Math.min(costCents, Math.max(0, amountCents - cumulativeCents));
-      cumulativeCents += costCents;
-      if (idx < expenseItems.length - 1 && monthlyBaseCents > 0) {
-        const posPct = (cumulativeCents / monthlyBaseCents) * 100;
-        if (posPct > 0 && posPct < 100) {
-          boundaries.push({ cumulativeCents, posPct });
+    if (totalDays === 0) {
+      dailyTimeList.append(
+        el('div', { className: 'daily-time-empty' }, [
+          el('strong', { textContent: '本月暂无公开每日耗时' }),
+          el('p', { textContent: '点击右上角「查看全部耗时」可查看本月对账摘要。' })
+        ])
+      );
+      if (dailyTimeControls) dailyTimeControls.hidden = true;
+      dailyTimeDots?.replaceChildren();
+      return;
+    }
+
+    const start = dailyCarouselPage * DAILY_TIME_PAGE_SIZE;
+    const pageDays = dailyCarouselDays.slice(start, start + DAILY_TIME_PAGE_SIZE);
+
+    for (const day of pageDays) {
+      const stages = [...new Set(day.tasks.map((t) => t.stage))].slice(0, 2);
+      const summaryText = day.tasks.map((t) => t.summary).join(' · ');
+      const pendingCount = day.tasks.filter((t) => t.pitfall?.resolved === false).length;
+      const dayTotal = taskTime(day.tasks);
+
+      const itemBtn = el('button', {
+        type: 'button',
+        className: 'daily-time-item',
+        'data-date': day.date,
+        'aria-label': `${day.date}，主动耗时 ${dayTotal}，${day.tasks.length} 项任务，点击查看全部耗时`
+      }, [
+        el('div', { className: 'daily-time-row-top' }, [
+          el('div', { className: 'daily-time-date-wrap' }, [
+            el('time', { datetime: day.date, className: 'num', textContent: day.date }),
+            ...stages.map((s) => el('span', { className: 'stage daily-time-stage', textContent: s })),
+            pendingCount > 0 ? el('small', { className: 'pending', textContent: `待解决 ${pendingCount}` }) : null
+          ]),
+          el('div', { className: 'daily-time-dur' }, [
+            el('b', { className: 'num', textContent: dayTotal }),
+            el('span', { textContent: `${day.tasks.length} 项` })
+          ])
+        ]),
+        el('p', { className: 'daily-time-summary', textContent: summaryText })
+      ]);
+      itemBtn.addEventListener('click', () => openWorkModal(itemBtn, day.date));
+      dailyTimeList.append(itemBtn);
+    }
+
+    if (dailyTimeControls) {
+      dailyTimeControls.hidden = !needsCarousel;
+    }
+    if (dailyTimeDots) {
+      dailyTimeDots.replaceChildren();
+      if (needsCarousel) {
+        for (let i = 0; i < totalPages; i++) {
+          const active = i === dailyCarouselPage;
+          const dot = el('button', {
+            type: 'button',
+            className: 'carousel-dot',
+            'aria-label': `第 ${i + 1} 页`,
+            'aria-pressed': String(active),
+            'aria-current': active ? 'true' : undefined
+          });
+          dot.addEventListener('click', () => {
+            if (i === dailyCarouselPage) return;
+            dailyCarouselPage = i;
+            renderDailyTimePage();
+            syncDailyCarouselAuto();
+          });
+          dailyTimeDots.append(dot);
         }
       }
-      const validBill = costCents > 0;
-      const done = validBill && coveredCents >= costCents;
-      const current = amount !== null && validBill && !done && !foundCurrent;
-      if (done) paidCount++;
-      if (current) foundCurrent = true;
-
-      // Integer cents division avoids IEEE-754 floor errors (e.g. 203/700 = 29%); unlit items cap at 99%
-      const ratioPct = costCents > 0
-        ? (done ? 100 : Math.min(99, Math.floor((coveredCents * 100) / costCents)))
-        : 0;
-
-      const remainingCents = Math.max(0, costCents - coveredCents);
-      const badgeText = amount === null ? '未记录' : done
-        ? '已点亮'
-        : current
-          ? `还差 ${fmtMoneyCents(remainingCents)}`
-          : '待点亮';
-
-      const li = el('li', {
-        className: `expense-item${done ? ' paid' : current ? ' current' : ''}`
-      });
-
-      const stepIcon = el('span', { className: 'expense-step-ico', 'aria-hidden': 'true' }, [
-        useIcon(done ? 'check-bold' : (expenseIcons[item.id] || 'receipt'))
-      ]);
-
-      const nameWrap = el('span', { className: 'expense-name' }, [
-        item.name,
-        el('span', { className: 'expense-badge', textContent: badgeText })
-      ]);
-
-      const row = el('div', { className: 'expense-row' }, [
-        stepIcon,
-        nameWrap,
-        el('strong', { className: 'expense-amt num', textContent: fmtMoneyCents(costCents) })
-      ]);
-
-      // Only the active in-progress item carries a thin 4px progress bar
-      const currBar = current
-        ? el('div', {
-            className: 'expense-curr-bar',
-            role: 'progressbar',
-            'aria-valuenow': String(ratioPct),
-            'aria-valuemin': '0',
-            'aria-valuemax': '100',
-            'aria-label': `${item.name}进度 ${ratioPct}%`
-          }, [
-            el('div', { className: 'expense-curr-fill', style: { width: `${ratioPct}%` } })
-          ])
-        : null;
-
-      const summary = el('summary', {}, [row, currBar]);
-
-      const detail = el('div', { className: 'expense-detail' }, [
-        item.desc ? el('p', { textContent: item.desc }) : null,
-        el('p', {
-          textContent: amount === null ? '本月到账未记录' : `已覆盖 ${fmtMoneyCents(coveredCents)}（${ratioPct}%） · 累计目标 ${fmtMoneyCents(cumulativeCents)}（${fmtPct(monthlyBaseCents > 0 ? (cumulativeCents / monthlyBaseCents) * 100 : 0)}）`
-        })
-      ]);
-
-      li.append(el('details', {}, [summary, detail]));
-      list.append(li);
-    });
-
-    if (amount === null) {
-      progressBar.removeAttribute('aria-valuenow');
-      progressBar.setAttribute('aria-label', '到账未记录');
-      summaryText.textContent = '本月到账未记录';
-      $('expense-head-status').textContent = '未记录';
-      return { paidCount: 0 };
     }
-    const cappedCoveredCents = Math.min(amountCents, monthlyBaseCents);
-    const cappedCovered = fromCents(cappedCoveredCents);
-    const fillPct = monthlyBaseCents > 0 ? clamp((cappedCoveredCents * 100) / monthlyBaseCents, 0, 100) : 0;
-
-    if (progressBar) {
-      if (fillPct > 0) {
-        progressBar.append(el('i', {
-          className: 'expense-progress-fill',
-          style: { width: `${fillPct}%` }
-        }));
-      }
-      boundaries.forEach(({ cumulativeCents: markCents, posPct }) => {
-        const isFilled = cappedCoveredCents >= markCents;
-        progressBar.append(el('span', {
-          className: `expense-tick${isFilled ? ' is-filled' : ''}`,
-          style: { left: `${posPct}%` },
-          'aria-hidden': 'true'
-        }));
-      });
-      progressBar.setAttribute('role', 'progressbar');
-      progressBar.setAttribute('aria-valuemin', '0');
-      progressBar.setAttribute('aria-valuemax', String(fromCents(monthlyBaseCents)));
-      progressBar.setAttribute('aria-valuenow', String(cappedCovered));
-      progressBar.setAttribute(
-        'aria-label',
-        `已覆盖 ${fmtMoneyCents(cappedCoveredCents)}，共 ${fmtMoneyCents(monthlyBaseCents)}，已点亮 ${paidCount}/${expenseItems.length} 项`
-      );
-    }
-
-    if (summaryText) {
-      summaryText.textContent = `已覆盖 ${fmtMoneyCents(cappedCoveredCents)} / ${fmtMoneyCents(monthlyBaseCents)}`;
-    }
-    $('expense-head-status').textContent = `已点亮 ${paidCount} / ${expenseItems.length} 项`;
-    return { paidCount };
   }
+
+  function renderDailyTime(days, totalTasks) {
+    stopDailyCarouselTimer();
+    dailyCarouselPage = 0;
+    dailyCarouselDays = days.slice().reverse().slice(0, DAILY_TIME_MAX_DAYS);
+    if (dailyTimeMeta) {
+      if (days.length === 0) {
+        dailyTimeMeta.textContent = '本月暂无公开耗时';
+      } else if (days.length > DAILY_TIME_MAX_DAYS) {
+        dailyTimeMeta.textContent = `展示最近 ${DAILY_TIME_MAX_DAYS} 天 · 本月共 ${days.length} 天 ${totalTasks} 项任务`;
+      } else {
+        dailyTimeMeta.textContent = `本月共 ${days.length} 天 · ${totalTasks} 项任务`;
+      }
+    }
+    renderDailyTimePage();
+    syncDailyCarouselAuto();
+  }
+
+  dailyTimePrev?.addEventListener('click', () => {
+    if (dailyCarouselDays.length <= DAILY_TIME_PAGE_SIZE) return;
+    const totalPages = Math.ceil(dailyCarouselDays.length / DAILY_TIME_PAGE_SIZE);
+    dailyCarouselPage = (dailyCarouselPage - 1 + totalPages) % totalPages;
+    renderDailyTimePage();
+    syncDailyCarouselAuto();
+  });
+
+  dailyTimeNext?.addEventListener('click', () => {
+    if (dailyCarouselDays.length <= DAILY_TIME_PAGE_SIZE) return;
+    const totalPages = Math.ceil(dailyCarouselDays.length / DAILY_TIME_PAGE_SIZE);
+    dailyCarouselPage = (dailyCarouselPage + 1) % totalPages;
+    renderDailyTimePage();
+    syncDailyCarouselAuto();
+  });
+
+  const pauseHover = () => {
+    dailyCarouselHovered = true;
+    syncDailyCarouselAuto();
+  };
+  const resumeHover = () => {
+    dailyCarouselHovered = false;
+    syncDailyCarouselAuto();
+  };
+  dailyTimeCard?.addEventListener('mouseenter', pauseHover);
+  dailyTimeCard?.addEventListener('pointerenter', pauseHover);
+  dailyTimeCard?.addEventListener('mouseleave', resumeHover);
+  dailyTimeCard?.addEventListener('pointerleave', resumeHover);
+  dailyTimeCard?.addEventListener('focusin', () => {
+    dailyCarouselFocused = true;
+    syncDailyCarouselAuto();
+  });
+  dailyTimeCard?.addEventListener('focusout', (event) => {
+    if (event.relatedTarget && dailyTimeCard.contains?.(event.relatedTarget)) return;
+    dailyCarouselFocused = false;
+    syncDailyCarouselAuto();
+  });
 
   // Income Sources Breakdown
   const channelColors = ['var(--c-steps)', 'var(--c-sleep)', 'var(--c-oxygen)', 'var(--c-body)'];
@@ -2059,12 +2103,12 @@
 
   const appRoot = document.querySelector?.('.app') || null;
 
-  function getModalFocusables() {
-    if (!healthModalDialog || typeof healthModalDialog.querySelectorAll !== 'function') return [];
-    return Array.from(healthModalDialog.querySelectorAll('button, [tabindex]')).filter((node) => {
+  function getDialogFocusables(dialog) {
+    if (!dialog || typeof dialog.querySelectorAll !== 'function') return [];
+    return Array.from(dialog.querySelectorAll('button, summary, a[href], [tabindex]')).filter((node) => {
       if (node.disabled || node.hidden || node.getAttribute?.('tabindex') === '-1') return false;
       let cur = node;
-      while (cur && cur !== healthModalDialog) {
+      while (cur && cur !== dialog) {
         if (cur.hidden) return false;
         cur = cur.parentNode;
       }
@@ -2072,17 +2116,45 @@
     });
   }
 
+  function trapModalTab(event, dialog) {
+    const focusables = getDialogFocusables(dialog);
+    if (focusables.length === 0) {
+      event.preventDefault?.();
+      dialog?.focus?.();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || !dialog.contains(active)) {
+        event.preventDefault?.();
+        last.focus();
+      }
+    } else if (active === last || !dialog.contains(active)) {
+      event.preventDefault?.();
+      first.focus();
+    }
+  }
+
+  function setModalBackgroundLocked(locked) {
+    document.body.classList.toggle('modal-open', locked);
+    if (appRoot) {
+      appRoot.inert = locked;
+      if (locked) appRoot.setAttribute?.('aria-hidden', 'true');
+      else appRoot.removeAttribute?.('aria-hidden');
+    }
+  }
+
   function openHealthModal(metricKey, triggerEl = null) {
     if (!healthModal || !healthMetricConfig[metricKey]) return;
+    if (workModal && !workModal.hidden) closeWorkModal();
     activeHealthMetric = metricKey;
     activeHealthDate = null;
     healthModalTrigger = triggerEl;
     healthModal.hidden = false;
-    document.body.classList.add('modal-open');
-    if (appRoot) {
-      appRoot.inert = true;
-      appRoot.setAttribute?.('aria-hidden', 'true');
-    }
+    setModalBackgroundLocked(true);
+    syncDailyCarouselAuto();
     renderHealthModal();
     (healthModalClose || healthModalDialog)?.focus?.();
   }
@@ -2090,44 +2162,60 @@
   closeHealthModal = () => {
     if (!healthModal || healthModal.hidden) return;
     healthModal.hidden = true;
-    document.body.classList.remove('modal-open');
-    if (appRoot) {
-      appRoot.inert = false;
-      appRoot.removeAttribute?.('aria-hidden');
-    }
+    if (!workModal || workModal.hidden) setModalBackgroundLocked(false);
     healthModalTrigger?.focus?.();
     healthModalTrigger = null;
+    syncDailyCarouselAuto();
   };
+
+  function openWorkModal(triggerEl = null, focusDate = null) {
+    if (!workModal) return;
+    if (healthModal && !healthModal.hidden) closeHealthModal();
+    workModalTrigger = triggerEl;
+    workModal.hidden = false;
+    setModalBackgroundLocked(true);
+    syncDailyCarouselAuto();
+    (workModalClose || workModalDialog)?.focus?.();
+    if (focusDate && $('work-list')) {
+      const targetDay = Array.from($('work-list').children || []).find(
+        (node) => node.getAttribute?.('data-date') === focusDate
+      );
+      targetDay?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
+
+  closeWorkModal = () => {
+    if (!workModal || workModal.hidden) return;
+    workModal.hidden = true;
+    if (!healthModal || healthModal.hidden) setModalBackgroundLocked(false);
+    workModalTrigger?.focus?.();
+    workModalTrigger = null;
+    syncDailyCarouselAuto();
+  };
+
+  btnAllWork?.addEventListener('click', () => openWorkModal(btnAllWork));
+  workModalClose?.addEventListener('click', closeWorkModal);
+  workModal?.addEventListener('click', (event) => {
+    if (event.target === workModal) closeWorkModal();
+  });
 
   healthModalClose?.addEventListener('click', closeHealthModal);
   healthModal?.addEventListener('click', (event) => {
     if (event.target === healthModal) closeHealthModal();
   });
   document.addEventListener('keydown', (event) => {
-    if (!healthModal || healthModal.hidden) return;
+    const activeModal = healthModal && !healthModal.hidden
+      ? { close: closeHealthModal, dialog: healthModalDialog }
+      : workModal && !workModal.hidden
+        ? { close: closeWorkModal, dialog: workModalDialog }
+        : null;
+    if (!activeModal) return;
     if (event.key === 'Escape') {
-      closeHealthModal();
+      activeModal.close();
       return;
     }
     if (event.key === 'Tab') {
-      const focusables = getModalFocusables();
-      if (focusables.length === 0) {
-        event.preventDefault?.();
-        healthModalDialog?.focus?.();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey) {
-        if (active === first || !healthModalDialog.contains(active)) {
-          event.preventDefault?.();
-          last.focus();
-        }
-      } else if (active === last || !healthModalDialog.contains(active)) {
-        event.preventDefault?.();
-        first.focus();
-      }
+      trapModalTab(event, activeModal.dialog);
     }
   });
 
@@ -2233,8 +2321,7 @@
       renderWork(null, null);
       const amount = demo ? fromCents(demoAmountCents) : null;
       const pct = demo ? calcPctFromCents(demoAmountCents, monthlyBaseCents) : 0;
-      const { paidCount } = renderExpenses(amount);
-      renderHero(null, amount, pct, paidCount);
+      renderHero(null, amount, pct);
       renderIncome(null, amount);
       renderImpact(null);
       renderHealth(null);
@@ -2261,8 +2348,7 @@
     const amount = demo ? fromCents(demoAmountCents) : getMonthAmount(m);
     const pct = demo ? calcPctFromCents(demoAmountCents, monthlyBaseCents) : getMonthPct(m);
 
-    const { paidCount } = renderExpenses(amount);
-    renderHero(m, amount, pct, paidCount);
+    renderHero(m, amount, pct);
     renderIncome(m, amount);
     renderImpact(m);
     renderHealth(m);
@@ -2271,7 +2357,7 @@
 
   renderMonth(selectedMonth);
   if (!demo && new URLSearchParams(location.search).get('recording') === '1') setCaptureMode(true);
-  if (['#work', '#posts', '#tools', '#impact', '#health', '#income', '#expenses', '#trend'].includes(location.hash)) {
+  if (['#overview', '#health', '#impact', '#posts', '#tools', '#cashflow-trend', '#income', '#trend'].includes(location.hash)) {
     $(location.hash.slice(1))?.scrollIntoView();
   }
 })();

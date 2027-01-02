@@ -128,3 +128,14 @@ test('移到另一个月重新归组，未知工时不补零，等待不计入�
   assert.equal(data.months[0].workDays[0].tasks[0].waitMinutes, 40);
   assert.equal((await latest([{ ...edit, date: '2027-01-03' }])).workDays.length, 0);
 });
+
+test('多日公开任务按日期升序输出，供前端最近每日耗时轮播倒序展示', async () => {
+  const days = ['2026-12-28', '2026-12-25', '2026-12-27', '2026-12-26', '2026-12-29'].map((date, idx) => ({
+    ...edit, id: `day-${idx}`, date, minutes: 30 + idx * 10
+  }));
+  const data = await progress(days, { today: '2026-12-30' });
+  assert.deepEqual(
+    data.months[0].workDays.map(d => d.date),
+    ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29']
+  );
+});
