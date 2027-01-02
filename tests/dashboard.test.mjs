@@ -288,7 +288,7 @@ async function mountDashboard(progressData, {
       }
       this.dispatchEvent('focus', { target: this });
     }
-    scrollIntoView() {}
+    scrollIntoView(opts) { this.lastScrollIntoViewOpts = opts; }
     contains(target) {
       if (target === this) return true;
       return this.children.some(c => c.contains?.(target));
@@ -1449,12 +1449,17 @@ test('盲审 P1/P2 回归：录屏防锁死、单日点击重置筛选、轮播�
   const targetLabel = mounted.byId.get('work-list').children.find(n => n.getAttribute('data-date') === '2027-01-05');
   assert.ok(targetLabel, '重置为全部任务后应包含目标日期 2027-01-05');
   assert.equal(targetLabel.classList.contains('is-target'), true);
+  assert.equal(targetLabel.lastScrollIntoViewOpts?.block, 'start');
   mounted.byId.get('work-modal-close').click();
 
-  // P1-3: 启用轮播时列表容器带 is-carousel 稳高类，<= 3 天时不带；CSS 为 is-carousel 锁定 3 行等高轨道
+  // P1-1 / P1-2 / P1-3 / P2-1 / P2-2: 轮播稳高、防长文本撑破、防标签重叠、目标滚动留白
   assert.equal(mounted.byId.get('daily-time-list').classList.contains('is-carousel'), true);
   const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-rows:\s*repeat\(3,\s*74px\)/);
+  assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.daily-time-list\.is-carousel\s*\{[^}]*grid-template-rows:\s*repeat\(3,\s*90px\)/);
+  assert.match(css, /\.daily-time-item\s*\{[^}]*min-width:\s*0/);
+  assert.match(css, /\.daily-time-stage\s*\{[^}]*overflow:\s*hidden[\s\S]*?text-overflow:\s*ellipsis/);
+  assert.match(css, /\.day-label\s*\{[^}]*scroll-margin-top:/);
   assert.match(css, /\.daily-time-card\s+\.card-head\s*\{[^}]*flex-wrap:\s*nowrap/);
 
   // P2-1: 聚焦分页圆点后点击切页，保留同一按钮节点且焦点留在当前圆点（不丢失到外部）

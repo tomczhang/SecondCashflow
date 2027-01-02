@@ -2215,7 +2215,7 @@
         );
         if (targetDay) {
           targetDay.classList?.add('is-target');
-          targetDay.scrollIntoView?.({ block: 'nearest' });
+          targetDay.scrollIntoView?.({ block: 'start' });
         }
       }
     }
