@@ -105,8 +105,34 @@ export function validate(row) {
   }
 }
 
-export function upsert(rows, row) {
+// Match HTML single-line controls, including records saved before normalization.
+export function singleLine(value) {
+  return typeof value === 'string' ? value.replace(/[\r\n\u2028\u2029]/g, '').trim() : value;
+}
+
+function normalizeFields(object, keys) {
+  const copy = { ...object };
+  for (const key of keys) if (typeof copy[key] === 'string') copy[key] = singleLine(copy[key]);
+  return copy;
+}
+
+function normalizeRecord(row) {
   validate(row);
+  let result = row;
+  if (row.type === 'task') {
+    result = normalizeFields(row, ['summary', 'stage']);
+    if (row.tools) result.tools = row.tools.map(tool => normalizeFields(tool, ['name', 'use', 'result']));
+    if (row.pitfall) result.pitfall = normalizeFields(row.pitfall, ['problem', 'tried', 'avoid']);
+  } else if (row.type === 'review') {
+    result = normalizeFields(row, ['summary', 'next']);
+  } else if (row.type === 'health' && row.visible !== true) {
+    result = { ...row, publishDaily: false };
+  }
+  return result;
+}
+
+export function upsert(rows, row) {
+  row = normalizeRecord(row);
   const duplicate = rows.some(entry => entry.id !== row.id && entry.type === row.type &&
     entry.date === row.date && (row.type === 'health' ||
       (row.type === 'followers' && entry.platform === row.platform)));

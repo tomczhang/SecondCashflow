@@ -3,8 +3,11 @@ import { confirmDraft, prepareDraft } from '../admin/draft.js';
 
 const dir = new URL('../tmp/draft-sandbox/', import.meta.url);
 const url = name => new URL(name, dir);
-const [input, flag] = process.argv.slice(2);
-if (!input || (flag && flag !== '--confirm')) throw new Error('用法 node scripts/draft.mjs "草稿" [--confirm]');
+const [input, flag, ...extra] = process.argv.slice(2);
+if (!input?.trim() || input.startsWith('-') || (flag !== undefined && flag !== '--confirm') || extra.length) {
+  console.error('参数无效。用法 node scripts/draft.mjs "草稿" [--confirm]');
+  process.exit(1);
+}
 await mkdir(dir, { recursive: true });
 const lock = await open(url('lock'), 'wx');
 try {

@@ -1,4 +1,4 @@
-import { categories, channels, shanghaiDay, upsert, weekend, totalMinutes } from './model.js';
+import { categories, channels, singleLine, shanghaiDay, upsert, weekend, totalMinutes } from './model.js';
 import { prepareDraft, confirmDraft } from './draft.js';
 import { login } from './github.js';
 
@@ -17,6 +17,8 @@ let book;
 let type = 'task';
 let pending;
 const sandbox = ['127.0.0.1', 'localhost'].includes(location.hostname) && location.search === '?local=1';
+// Keep private tool metadata attached to its own editor even when an earlier tool is removed.
+const originalTools = new WeakMap();
 let editing;
 let busy = false;
 
@@ -32,20 +34,21 @@ function message(text, error = false) {
 }
 
 function field(name, title, options = {}) {
-  const { choices, parent = $('fields'), initial = editing?.[name], ...props } = options;
-  const input = document.createElement(choices ? 'select' : name === 'desc' ? 'textarea' : 'input');
+  const { choices, parent = $('fields'), initial, ...props } = options;
+  const value = Object.hasOwn(options, 'initial') ? initial : editing?.[name];
+  const input = document.createElement(choices ? 'select' : ['desc', 'note'].includes(name) ? 'textarea' : 'input');
   Object.assign(input, { name, ...props });
   if (choices) {
     for (const option of choices) input.add(new Option(option || '未记录', option));
   }
   const label = element('label', title);
   if (input.type === 'checkbox') {
-    input.checked = initial === true;
+    input.checked = value === true;
     label.className = 'check';
     label.prepend(input);
   } else {
-    const value = initial;
-    if (value != null) input.value = name === 'family' ? (value ? '是' : '否') : value;
+    if (value != null) input.value = name === 'family' ? (value ? '是' : '否')
+      : input.type === 'text' ? singleLine(value) : value;
     label.append(input);
   }
   parent.append(label);
@@ -54,6 +57,7 @@ function field(name, title, options = {}) {
 
 function toolFields(tool = {}) {
   const parent = element('fieldset', '');
+  originalTools.set(parent, tool);
   parent.className = 'tool-fields';
   parent.append(element('legend', 'Skill / 工具'));
   for (const [key, title] of [['name', '名称'], ['use', '用它做了什么'], ['result', '产出（选填）']]) {
@@ -148,19 +152,24 @@ function form(row) {
   }
   if (!['posts', 'tools'].includes(type)) {
     field('note', '私人备注（永不公开）', { maxLength: 160 });
-    field('visible', '已核对脱敏范围，允许公开摘要', { type: 'checkbox' });
-    if (type === 'health') field('publishDaily', '同时公开每日睡眠、消耗、体重数值', { type: 'checkbox' });
+    const visible = field('visible', '已核对脱敏范围，允许公开摘要', { type: 'checkbox' });
+    if (type === 'health') {
+      const daily = field('publishDaily', '同时公开每日睡眠、消耗、体重数值', { type: 'checkbox' });
+      visible.onchange = () => {
+        daily.disabled = !visible.checked;
+        if (daily.disabled) daily.checked = false;
+      };
+      visible.onchange();
+    }
   }
   // A changed summary needs fresh approval, even when its previous version was public.
   $('fields').oninput = event => {
     if (['note', 'visible', 'publishDaily'].includes(event.target.name)) return;
     const visible = $('fields').querySelector('[name=visible]');
-    if (!visible.checked) return;
+    const wasPublic = visible.checked;
     visible.checked = false;
     visible.onchange?.();
-    const daily = $('fields').querySelector('[name=publishDaily]');
-    if (daily) daily.checked = false;
-    message('内容已变更，请重新核对公开范围。');
+    if (wasPublic) message('内容已变更，请重新核对公开范围。');
   };
   $('hint').textContent = hints[type];
   message('');
@@ -254,24 +263,28 @@ function switchTo(key) {
   historyList();
 }
 
-async function save(rows, action) {
+async function save(rows, action, source = 'editor') {
   if (busy) return;
   busy = true;
-  const active = [...$('editor').elements].filter(el => !el.disabled);
+  const draft = source === 'draft';
+  const controls = draft ? [$('draft'), $('prepare'), $('confirm-draft')] : [...$('editor').elements];
+  const active = controls.filter(el => !el.disabled);
   for (const el of active) el.disabled = true;
-  message(sandbox ? '正在保存样例…' : '正在保存到私有账本…');
+  const report = draft ? text => { $('preview').textContent = text; } : message;
+  report(sandbox ? '正在保存样例…' : '正在保存到私有账本…');
   try {
     await book.save(rows);
-    $('pit-filter').value = $('tool-filter').value = '';
-    form();
+    if (draft) {
+      $('draft').value = '';
+      $('draft').oninput();
+    } else {
+      $('pit-filter').value = $('tool-filter').value = '';
+      form();
+    }
     historyList();
-    pending = null;
-    $('confirm-draft').hidden = true;
-    $('preview').textContent = '';
-    $('draft').value = '';
-    message(action + (sandbox ? '，本地测试，刷新清空。' : '，公开摘要将在下次同步后更新。'));
+    report(action + (sandbox ? '，本地测试，刷新清空。' : draft ? '。' : '，公开摘要将在下次同步后更新。'));
   } catch (error) {
-    message(error.message, true);
+    report(error.message, true);
   } finally {
     for (const el of active) el.disabled = false;
     busy = false;
@@ -280,22 +293,29 @@ async function save(rows, action) {
 
 $('editor').onsubmit = event => {
   event.preventDefault();
-  const row = { id: editing?.id || crypto.randomUUID(), type };
+  const row = { ...editing, id: editing?.id || crypto.randomUUID(), type };
   for (const input of $('editor').elements) {
     if (!input.name || input.disabled || input.closest('.tool-fields, #pitfall')) continue;
+    // Textareas normalize line endings. Keep the original private text if untouched.
+    if (input.name === 'note' && editing && input.value === String(editing.note ?? '').replace(/\r\n?/g, '\n')) continue;
     row[input.name] = input.type === 'checkbox' ? input.checked
       : !input.value ? null : input.type === 'number' ? input.valueAsNumber
       : input.name === 'family' ? input.value === '是' : input.value.trim();
   }
+  if (type === 'health') {
+    if (!weekend(row.date)) row.family = null;
+    const daily = $('fields').querySelector('[name=publishDaily]');
+    row.publishDaily = row.visible === true && !daily.disabled && daily.checked;
+  }
   if (type === 'task') {
     const values = group => Object.fromEntries([...group.querySelectorAll('input, select')].map(input =>
       [input.name, input.value.trim() || null]));
-    row.tools = [...$('usage').children].map(values);
+    row.tools = [...$('usage').children].map(group => ({ ...originalTools.get(group), ...values(group) }));
     const pit = values($('pitfall'));
     pit.resolved = pit.resolved === '已解决';
-    row.pitfall = Object.values(pit).some(Boolean) ? pit : null;
+    row.pitfall = Object.values(pit).some(Boolean) ? { ...editing?.pitfall, ...pit } : null;
   }
-  if (editing?.monthOnly && row.date === editing.date) row.monthOnly = true;
+  if (editing && row.date !== editing.date) delete row.monthOnly;
   try {
     save(upsert(book.rows, row), '已保存');
   } catch (error) {
@@ -358,8 +378,7 @@ $('confirm-draft').onclick = () => {
   if (!pending || busy) return;
   try {
     const next = confirmDraft(book.rows, pending, true);
-    switchTo(pending.type);
-    save(next, '已私有入账');
+    save(next, categories[pending.type] + '已私有入账', 'draft');
   } catch (error) {
     $('preview').textContent = error.message;
   }

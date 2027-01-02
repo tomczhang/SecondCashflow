@@ -1,4 +1,4 @@
-import { shanghaiDay, upsert, validate } from './model.js';
+import { shanghaiDay, singleLine, upsert, validate } from './model.js';
 
 const fields = {
   income: ['channel', 'amount'],
@@ -20,9 +20,15 @@ function parseInput(input) {
   if (line.startsWith('{')) {
     try { return JSON.parse(line); } catch { throw new Error('JSON 草稿格式错误'); }
   }
-  const task = /^(\d{4}-\d\d-\d\d)\s+(\S+)\s+(.+?)，主动投入(\d+)分钟(?:，等待(\d+)分钟)?$/u.exec(line);
-  if (task) return { type: 'task', date: task[1], stage: task[2], summary: task[3],
-    minutes: Number(task[4]), waitMinutes: task[5] == null ? null : Number(task[5]) };
+  // Do not let an earlier time clause be consumed as part of the task title.
+  const task = /^(\d{4}-\d\d-\d\d)[ \t]+([^\s，,；;]+)[ \t]+([^，,；;\r\n]+)，主动投入(\d+)分钟(?:，等待(\d+)分钟)?$/u.exec(line);
+  if (task && !/主动投入|等待|耗时|用时|分钟|小时/u.test(task[2] + task[3])) {
+    return { type: 'task', date: task[1], stage: task[2], summary: task[3],
+      minutes: Number(task[4]), waitMinutes: task[5] == null ? null : Number(task[5]) };
+  }
+  if (/主动投入|等待|分钟|小时/u.test(line)) {
+    throw new Error('时间字段重复或句式不明确，请拆分任务或使用结构化 JSON');
+  }
   const cash = /^(\d{4}-\d\d-\d\d)\s+(?:(\S+)到账|副业支出)(\d+(?:\.\d{1,2})?)元$/u.exec(line);
   if (cash) return { date: cash[1], amount: Number(cash[3]),
     ...(cash[2] ? { type: 'income', channel: cash[2] } : { type: 'cost' }) };
@@ -31,7 +37,8 @@ function parseInput(input) {
 
 function sameEntry(a, b) {
   if (a.date !== b.date || a.type !== b.type) return false;
-  if (a.type === 'task') return a.summary.trim() === b.summary.trim() && (a.stage ?? '').trim() === (b.stage ?? '').trim();
+  if (a.type === 'task') return singleLine(a.summary) === singleLine(b.summary) &&
+    singleLine(a.stage ?? '') === singleLine(b.stage ?? '');
   return a.amount === b.amount && a.channel === b.channel;
 }
 
@@ -53,9 +60,8 @@ function validateInput(raw) {
 export function prepareDraft(rows, input) {
   const raw = typeof input === 'string' ? parseInput(input) : input;
   validateInput(raw);
-  const row = { ...raw, id: crypto.randomUUID(), visible: false };
-  checkDraft(rows, row);
-  return row;
+  // A new ID is required by checkDraft, so upsert appends the normalized draft.
+  return checkDraft(rows, { ...raw, id: crypto.randomUUID(), visible: false }).at(-1);
 }
 
 export function confirmDraft(rows, draft, confirmed) {

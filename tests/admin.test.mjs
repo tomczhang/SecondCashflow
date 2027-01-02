@@ -1,0 +1,194 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { buildSite } from '../scripts/sync.mjs';
+import { prepareDraft } from '../admin/draft.js';
+import data from './fixtures/sample.json' with { type: 'json' };
+
+// Exercise the real admin handlers and JSON round trip without DOM dependencies or network.
+async function editor(t, initial = []) {
+  let rows = structuredClone(initial);
+  const ids = new Map();
+  class Node {
+    constructor(tag, value = '') {
+      this.tag = tag;
+      this.type = tag === 'input' ? 'text' : tag;
+      this.value = value;
+      this.children = [];
+      this.classList = { toggle() {} };
+    }
+    set id(key) { this.key = key; ids.set(key, this); }
+    set value(v) { this.raw = this.type === 'text' ? String(v).replace(/[\r\n]/g, '') : String(v); }
+    get value() { return this.raw; }
+    get valueAsNumber() { return Number(this.value); }
+    get descendants() { return this.children.flatMap(c => [c, ...c.descendants]); }
+    get elements() { return this.descendants.filter(c => c.name); }
+    setAttribute() {}
+    scrollIntoView() {}
+    append(...children) {
+      for (const child of children) {
+        child.parentElement = this;
+        this.children.push(child);
+      }
+    }
+    prepend(child) { this.append(child); }
+    add(child) { this.append(child); if (this.children.length === 1) this.value = child.value; }
+    replaceChildren(...children) { this.children = []; this.append(...children); }
+    remove() { this.parentElement.children = this.parentElement.children.filter(c => c !== this); }
+    dispatchEvent() { $('fields').oninput({ target: this }); }
+    closest() {
+      return this.key === 'pitfall' || this.className === 'tool-fields' || this.parentElement?.closest();
+    }
+    querySelectorAll() { return this.elements; }
+    querySelector(selector) {
+      if (selector === 'button') return new Node('button');
+      return this.elements.find(c => selector === '[name=' + c.name + ']');
+    }
+  }
+  function $(key) {
+    if (!ids.has(key)) new Node('div').id = key;
+    return ids.get(key);
+  }
+  $('editor').append($('fields'));
+  const globals = {
+    document: { getElementById: $, createElement: tag => new Node(tag) },
+    location: { hostname: 'localhost', search: '' }, window: { addEventListener() {} }, Option: Node
+  };
+  Object.assign(globalThis, globals);
+  t.after(() => { for (const key in globals) delete globalThis[key]; });
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    if (url.endsWith('/user')) return Response.json({ login: 'tomczhang' });
+    if (url.endsWith('-data')) return Response.json({ private: true, owner: { login: 'tomczhang' }, permissions: { push: true } });
+    if (request.method === 'PUT') {
+      rows = JSON.parse(Buffer.from(JSON.parse(request.body).content, 'base64').toString());
+      return Response.json({ content: { sha: 'next' } });
+    }
+    return Response.json({ sha: 'sample', encoding: 'base64', content: Buffer.from(JSON.stringify(rows)).toString('base64') });
+  });
+  await import('../admin/admin.js?test=' + crypto.randomUUID());
+  const event = { preventDefault() {} };
+  $('token').value = 'github_pat_mock';
+  await $('auth').onsubmit(event);
+  assert.equal($('auth-error').textContent, '');
+  const field = name => $('fields').elements.find(el => el.name === name);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  return {
+    $, field, rows: () => rows,
+    category: type => $('categories').children.find(c => c.value === type).onclick(),
+    edit: () => $('list').descendants.find(c => c.textContent === '编辑').onclick(),
+    set(name, value) {
+      const input = field(name);
+      assert.ok(!input.disabled);
+      if (input.type === 'checkbox') input.checked = value;
+      else input.value = value;
+      $('fields').oninput({ target: input });
+      input.onchange?.();
+    },
+    async save() { $('editor').onsubmit(event); await settle(); assert.match($('status').textContent, /已保存/); },
+    prepare(input) { $('draft').value = input; $('draft').oninput(); $('prepare').onclick(); },
+    async confirm() { $('confirm-draft').onclick(); await settle(); assert.match($('preview').textContent, /已私有入账/); }
+  };
+}
+
+test('P0-1 撤回摘要和修改健康值均复位每日授权，重新仅授权摘要后构建无逐日值', async t => {
+  const ui = await editor(t);
+  ui.category('health');
+  ui.set('date', '2026-12-20');
+  ui.set('hours', 8);
+  ui.set('visible', true);
+  ui.set('publishDaily', true);
+  await ui.save();
+  assert.equal(ui.rows()[0].publishDaily, true);
+  ui.edit();
+  ui.set('visible', false);
+  assert.equal(ui.field('publishDaily').checked, false);
+  assert.equal(ui.field('publishDaily').disabled, true);
+  await ui.save();
+  assert.equal(ui.rows()[0].publishDaily, false);
+  ui.edit();
+  ui.set('weight', 68.4);
+  ui.set('visible', true);
+  assert.equal(ui.field('publishDaily').checked, false);
+  await ui.save();
+  const dir = await mkdtemp(join(tmpdir(), 'approval-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await buildSite(ui.rows(), dir, { today: '2026-12-31' });
+  const month = JSON.parse(await readFile(join(dir, 'data/progress.json'))).months[0];
+  assert.deepEqual(month.healthDaily, []);
+  assert.equal(month.weight.latest, 68.4);
+  assert.equal(month.sla[0].actual, 1);
+  ui.edit();
+  for (const [key, value] of [['hours', 7], ['kcal', 20], ['weight', 70], ['family', '是'], ['date', '2026-12-21']]) {
+    ui.set('visible', true);
+    ui.set('publishDaily', true);
+    ui.set(key, value);
+    assert.equal(ui.field('publishDaily').checked, false);
+    assert.equal(ui.field('publishDaily').disabled, true);
+  }
+});
+
+test('P0-2 带换行草稿原样编辑后再次导入被拒绝，旧换行记录也查重', async t => {
+  const ui = await editor(t);
+  const task = { type: 'task', date: '2026-12-20', stage: '剪\r\n辑', summary: '口播\n校对', minutes: 60 };
+  const json = JSON.stringify(task);
+  ui.prepare(json);
+  await ui.confirm();
+  assert.equal(ui.rows()[0].summary, '口播校对');
+  ui.edit();
+  await ui.save();
+  ui.prepare(json);
+  assert.match(ui.$('preview').textContent, /重复/);
+  assert.equal(ui.$('confirm-draft').hidden, true);
+  assert.match(ui.$('summary').textContent, /1 条.*60 分钟/);
+  assert.throws(() => prepareDraft([task], json), /重复/);
+});
+
+test('P1-1 编辑与移除工具保留各自私有字段，公开投影不带出内部数据', async t => {
+  const task = structuredClone(data.find(r => r.id === 'PRIVATE_EDIT'));
+  task.note = '  PRIVATE_NOTE\n第二行  ';
+  task.tools[1].note = 'PRIVATE_SECOND';
+  const ui = await editor(t, [task]);
+  ui.edit();
+  ui.set('minutes', 45);
+  ui.set('visible', true);
+  await ui.save();
+  assert.deepEqual(ui.rows()[0], { ...task, minutes: 45 });
+  ui.edit();
+  ui.$('usage').children[0].children.at(-1).onclick();
+  ui.set('visible', true);
+  await ui.save();
+  assert.deepEqual(ui.rows()[0].tools, [task.tools[1]]);
+  const dir = await mkdtemp(join(tmpdir(), 'edit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = await buildSite(ui.rows(), dir, { today: task.date });
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_/);
+  assert.equal(result.months.at(-1).minutes, 45);
+});
+
+test('P1-3 两个方向提交都保留另一边未保存内容，草稿确认时再次查重', async t => {
+  const ui = await editor(t);
+  ui.set('date', '2026-12-20');
+  ui.set('summary', '未提交的任务');
+  ui.prepare('2026-12-20 平台激励到账0元');
+  await ui.confirm();
+  assert.equal(ui.field('summary').value, '未提交的任务');
+  const text = '2026-12-20 副业支出48元';
+  ui.prepare(text);
+  const preview = ui.$('preview').textContent;
+  await ui.save();
+  assert.equal(ui.$('draft').value, text);
+  assert.equal(ui.$('preview').textContent, preview);
+  assert.equal(ui.$('confirm-draft').hidden, false);
+  await ui.confirm();
+  assert.deepEqual(ui.rows().map(r => r.type), ['income', 'task', 'cost']);
+  ui.prepare('2026-12-20 副业支出49元');
+  ui.category('cost');
+  ui.set('date', '2026-12-20');
+  ui.set('amount', 49);
+  await ui.save();
+  ui.$('confirm-draft').onclick();
+  assert.match(ui.$('preview').textContent, /重复/);
+  assert.equal(ui.rows().length, 4);
+});
